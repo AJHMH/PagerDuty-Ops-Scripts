@@ -24,6 +24,7 @@ import logging
 import queue
 import threading
 from datetime import datetime
+from typing import cast
 from urllib.parse import quote
 
 import requests
@@ -236,7 +237,8 @@ class TeamsNotifier:
         return False
 
     def _post(self, body: dict) -> None:
-        response = self._http.post(self._url, json=body, timeout=TIMEOUT_SECONDS)
+        # Only reached when enabled, so the webhook URL is set.
+        response = self._http.post(cast(str, self._url), json=body, timeout=TIMEOUT_SECONDS)
         if response.status_code == 429 or response.status_code >= 500:
             raise RuntimeError(f"HTTP {response.status_code}")
         if response.status_code >= 400:

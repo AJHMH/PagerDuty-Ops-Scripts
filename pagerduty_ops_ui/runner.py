@@ -114,7 +114,8 @@ class LiveLog:
 
     def _live_text(self) -> str:
         """The end of the log so far, cut at a line boundary (call holding the lock)."""
-        tail, size = [], 0
+        tail: list[str] = []
+        size = 0
         for line in reversed(self.lines):
             if size + len(line) > LIVE_LOG_LIMIT and tail:
                 return TRIMMED + "".join(reversed(tail))
@@ -232,7 +233,7 @@ def drain(readers: list[threading.Thread], pipes) -> bool:
     return held_open
 
 
-if os.name == "nt":
+if sys.platform == "win32":  # not os.name: type checkers only follow sys.platform
     import ctypes
     from ctypes import wintypes
 

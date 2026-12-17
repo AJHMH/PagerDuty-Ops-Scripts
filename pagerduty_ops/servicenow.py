@@ -239,7 +239,7 @@ class ServiceNowClient:
     def _request(self, method: str, path: str, *, params=None, json_body=None) -> dict:
         url = f"{self.instance.base_url}/{path.lstrip('/')}"
         attempts = PATCH_429_ATTEMPTS if method != "GET" else 1
-        resp = None
+        resp: requests.Response  # always set: the loop runs at least once
         for attempt in range(attempts + 1):
             headers = {"Accept": "application/json", "Content-Type": "application/json",
                        **self.auth.headers()}

@@ -366,7 +366,9 @@ def create_app(settings: Settings, *, identity: IdentityProvider | None = None,
                 at=clock(), timeout_seconds=timeout_for(verdict), status=QUEUED,
                 applied_from=run_id,
                 override=CapOverride.of(dry_record))
-            if verdict.irreversible:  # the approver is recorded on the apply too
+            # The approver is recorded on the apply too; require_approved has made sure an
+            # Irreversible operation has an Approval.
+            if verdict.irreversible and approval is not None:
                 for column, value in approval.columns().items():
                     setattr(record, column, value)
             queued = store.save(record, inputs)

@@ -202,10 +202,10 @@ def derive_expected(pd, service_id: str) -> dict:
 
 
 def _exists(pd, key: str, object_id: str) -> bool:
-    coll = {"group_service": pd.services, "group_escalation": pd.escalation_policies,
-            "group_team": pd.teams, "group_schedule": pd.schedules}.get(key)
     if key == "group_webhook":
         return object_id in pd.webhook_ids
+    coll = {"group_service": pd.services, "group_escalation": pd.escalation_policies,
+            "group_team": pd.teams, "group_schedule": pd.schedules}[key]
     return object_id in coll
 
 
@@ -396,7 +396,7 @@ def report_main(args) -> int:
     issues = [r for r in rows if r["status"] != "ok"]
     shown = rows if args.all else issues
     write_payload(render_rows(shown, REPORT_FIELDS, args.format), args.output, fmt=args.format)
-    counts = defaultdict(int)
+    counts: defaultdict[str, int] = defaultdict(int)
     for r in rows:
         counts[r["status"]] += 1
     log.info("Statuses: %s", ", ".join(f"{k}={v}" for k, v in sorted(counts.items())))

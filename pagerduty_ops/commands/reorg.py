@@ -340,9 +340,9 @@ def compile_plan(pd: PDState, intents: Intents, errors: list) -> list[dict]:
         by_resource[(kind, rid)][tid] = (owned, src)
     for (kind, rid), wanted in sorted(by_resource.items()):
         coll = pd.escalation_policies if kind == "escalation_policy" else pd.schedules
-        current = set(ref_ids(coll[rid].get("teams")))
-        adds = sorted(t for t, (o, _s) in wanted.items() if o and t not in current)
-        removes = sorted(t for t, (o, _s) in wanted.items() if not o and t in current)
+        current_teams = set(ref_ids(coll[rid].get("teams")))
+        adds = sorted(t for t, (o, _s) in wanted.items() if o and t not in current_teams)
+        removes = sorted(t for t, (o, _s) in wanted.items() if not o and t in current_teams)
         name = coll[rid].get("name", rid)
         srcs = sorted({s for _o, s in wanted.values()})
         for i, to in enumerate(adds):
@@ -356,7 +356,7 @@ def compile_plan(pd: PDState, intents: Intents, errors: list) -> list[dict]:
                 items.append({"op": "remove_resource_team", "kind": kind, "id": rid,
                               "team_id": t, "detail": f"{kind} {name!r} off {t} "
                                                       f"({', '.join(srcs)})"})
-        final_teams[(kind, rid)] = (current | set(adds)) - set(removes)
+        final_teams[(kind, rid)] = (current_teams | set(adds)) - set(removes)
 
     for sid, tid, src in intents.service_asserts:
         ep_id = (pd.services[sid].get("escalation_policy") or {}).get("id")
@@ -378,7 +378,8 @@ def plan_main(args) -> int:
         print("Error: --prune applies only to --teams-yaml.", file=sys.stderr)
         return EXIT_USAGE
     pd = PDState(init(args))
-    intents, errors = Intents(), []
+    intents = Intents()
+    errors: list[str] = []
     if args.moves:
         load_moves(args.moves, intents, pd, errors)
     if args.teams_yaml:
@@ -396,7 +397,7 @@ def plan_main(args) -> int:
                     options={"moves": args.moves, "teams_yaml": args.teams_yaml,
                              "prune": args.prune})
     sha = write_plan(plan, args.plan_out)
-    counts = defaultdict(int)
+    counts: defaultdict[str, int] = defaultdict(int)
     for i in items:
         counts[i["op"]] += 1
     log.info("Wrote %s (sha256 %s): %s", args.plan_out, sha[:12],
@@ -480,7 +481,7 @@ def validate_items(items) -> list[str]:
 
 
 def affected_teams(items) -> set:
-    out = set()
+    out: set = set()
     for i in items:
         out.update(t for t in (i.get("team_id"), i.get("to_team"), i.get("from_team")) if t)
     return out

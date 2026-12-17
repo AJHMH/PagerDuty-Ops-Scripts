@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from typing import cast
 
 from fastapi import HTTPException
 
@@ -62,7 +63,8 @@ class Approval:
         apply carries (`carried`) was used, whatever the time is now."""
         if carried and self.status == APPROVED:
             return USED
-        if self.status in (AWAITING, APPROVED) and now >= self.expires_at:
+        # The store sets expires_at whenever it records a request.
+        if self.status in (AWAITING, APPROVED) and now >= cast(datetime, self.expires_at):
             return EXPIRED
         return self.status
 
@@ -80,11 +82,11 @@ def require_approved(verdict, approval: Approval | None, now: datetime) -> None:
     current = approval.status_at(now) if approval else None
     if current == APPROVED:
         return
-    if current == EXPIRED and approval.decided_at is not None:
+    if current == EXPIRED and approval is not None and approval.decided_at is not None:
         message = "Its Approval has expired (Approvals last 24 hours); ask for a new one."
     elif current == AWAITING:
         message = "It is waiting for an Approver."
-    elif current == REJECTED:
+    elif current == REJECTED and approval is not None:
         message = f"Its Approval was rejected by {approval.decided_by}; run a new dry run."
     elif current == WITHDRAWN:
         message = ("Its Approval was withdrawn because what it would change has changed; "

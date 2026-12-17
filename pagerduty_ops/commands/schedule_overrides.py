@@ -169,7 +169,9 @@ def main(argv=None) -> int:
     by_schedule = defaultdict(list)
     for r in rows:
         by_schedule[r["schedule_id"]].append(r)
-    creates, deletes, skipped = defaultdict(list), [], 0
+    creates: defaultdict[str, list] = defaultdict(list)
+    deletes: list = []
+    skipped = 0
     for sid, srows in sorted(by_schedule.items()):
         since = min(r["start"] for r in srows)
         until = max(r["end"] for r in srows)
@@ -219,7 +221,7 @@ def main(argv=None) -> int:
             log.error("schedule %s: create failed for %d overrides: %s", sid, len(srows), e)
             failed += len(srows)
             continue
-        statuses = result if isinstance(result, list) else []
+        statuses: list = result if isinstance(result, list) else []
         bad = [s for s in statuses if int(s.get("status", 201)) >= 400]
         for s in bad:
             log.error("schedule %s: override rejected: %s", sid, "; ".join(s.get("errors") or []))

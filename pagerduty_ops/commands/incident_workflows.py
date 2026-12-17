@@ -170,7 +170,7 @@ def diff_main(args) -> int:
     if not os.path.isdir(args.input_dir):
         print(f"Error: not a directory: {args.input_dir}", file=sys.stderr)
         return EXIT_USAGE
-    files = {}
+    files: dict = {}
     for name in sorted(os.listdir(args.input_dir)):
         if not name.endswith(".json"):
             continue
@@ -237,7 +237,8 @@ def triggers_apply_main(args) -> int:
     rows = load_csv_rows(args.csv_file, {"action", "trigger_id", "service_id"})
     triggers = {t["id"]: t for t in list_triggers(token)}
     services = {s["id"] for s in paginate("services", token)}
-    errors, wanted = [], {a: set() for a in ACTIONS}
+    errors: list[str] = []
+    wanted: dict[str, set] = {a: set() for a in ACTIONS}
     for r in rows:
         where = f"line {r['_line']}"
         action, tid, sid = r["action"].lower(), r["trigger_id"], r["service_id"]

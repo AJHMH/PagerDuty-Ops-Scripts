@@ -27,7 +27,7 @@ class PDState:
     def __init__(self, token: str):
         self.token = token
         self._members: dict[str, dict[str, str]] = {}
-        self._schedule_details: dict[str, dict] = {}
+        self._schedule_details: dict[str, dict | None] = {}
 
     def _list(self, resource, params=None, label=None, items_key=None) -> list:
         log.info("Fetching %s...", label or resource)

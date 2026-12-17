@@ -130,7 +130,7 @@ def request(
     json_body = data if method in ("POST", "PUT", "PATCH", "DELETE") else None
     attempts = MUTATING_429_ATTEMPTS if method in ("POST", "PATCH") else 1
 
-    response = None
+    response: requests.Response  # always set: attempts >= 1
     for attempt in range(attempts):
         try:
             response = session.request(
@@ -169,7 +169,7 @@ def request(
 
 def expand_query_params(params) -> list[tuple]:
     """Dict -> (key, value) pairs; lists become repeated keys, bools lowercase."""
-    pairs = []
+    pairs: list[tuple] = []
     for k, v in (params or {}).items():
         if v is None:
             continue

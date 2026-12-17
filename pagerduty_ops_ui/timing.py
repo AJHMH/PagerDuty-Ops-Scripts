@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
+from typing import cast
 from zoneinfo import ZoneInfo
 
 TIME_ZONE = ZoneInfo("America/Chicago")
@@ -82,7 +83,8 @@ class Timing:
     def _times_on(self, day: date) -> list[time]:
         hour, minute = int(self.at[:2]), int(self.at[3:])
         if self.kind == HOURLY:
-            return [time(h, minute) for h in range(0, 24, self.every_hours)]
+            # parse() refuses an hourly timing without a valid every_hours.
+            return [time(h, minute) for h in range(0, 24, cast(int, self.every_hours))]
         if self.kind == WEEKLY and day.weekday() not in self.days:
             return []
         return [time(hour, minute)]
