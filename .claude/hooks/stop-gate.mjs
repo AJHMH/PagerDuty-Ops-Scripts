@@ -43,7 +43,8 @@ try {
   if (!status.trim()) process.exit(0); // nothing changed, nothing to verify
   const hash = createHash("sha1").update(status).update(run("git diff HEAD"));
   // git diff doesn't cover untracked files, so fold in their size and modified time.
-  for (const f of run("git ls-files --others --exclude-standard").split("\n").filter(Boolean)) {
+  // -z: NUL-separated and unquoted, so names like café.ts reach statSync as-is.
+  for (const f of run("git ls-files -z --others --exclude-standard").split("\0").filter(Boolean)) {
     try {
       const s = statSync(`${cwd}/${f}`);
       hash.update(`${f}:${s.size}:${s.mtimeMs}\n`);
