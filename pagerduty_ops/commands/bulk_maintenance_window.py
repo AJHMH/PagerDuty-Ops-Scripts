@@ -63,7 +63,7 @@ def load_and_validate(path) -> list[dict]:
 
 def existing_window_keys(token, service_ids) -> set[tuple]:
     """(service_id, start, end) for every current/future window on the services."""
-    keys = set()
+    keys: set[tuple] = set()
     if not service_ids:
         return keys
     windows = paginate(

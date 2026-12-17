@@ -242,6 +242,8 @@ def _resolve_path(path: str | None, cwd: str | None) -> str | None:
 
 
 def _plan_reasons(plan_file: str | None, risk: Risk) -> list[str]:
+    if plan_file is None:
+        return ["plan file unreadable (fail closed)"]
     try:
         with open(plan_file, encoding="utf-8") as fh:
             plan = json.load(fh)

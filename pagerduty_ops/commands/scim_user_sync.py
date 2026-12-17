@@ -105,11 +105,11 @@ def on_call_references(pd: PDState, rest_id: str) -> list[str]:
         if e.is_auth_error:
             raise
         refs.append(f"v3 schedules (membership could not be verified: {e})")
-    for eid, e in pd.escalation_policies.items():
-        for rule in e.get("escalation_rules") or []:
+    for eid, ep in pd.escalation_policies.items():
+        for rule in ep.get("escalation_rules") or []:
             if any(t.get("id") == rest_id and t.get("type") in ("user_reference", "user")
                    for t in rule.get("targets") or []):
-                refs.append(f"escalation policy {e.get('name') or eid}")
+                refs.append(f"escalation policy {ep.get('name') or eid}")
                 break
     return refs
 
@@ -175,7 +175,7 @@ def plan_main(args) -> int:
                     options={"delete_orphans": args.delete_orphans,
                              "expected_csv": args.expected_csv})
     sha = write_plan(plan, args.plan_out)
-    counts = defaultdict(int)
+    counts: defaultdict[str, int] = defaultdict(int)
     for i in items:
         counts[i["op"]] += 1
     log.info("Wrote %s (sha256 %s): %s", args.plan_out, sha[:12],

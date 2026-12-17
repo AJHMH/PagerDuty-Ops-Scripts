@@ -259,7 +259,7 @@ def load_desired(path, defs, known_services, clear_empty) -> dict:
         if sid not in known_services:
             errors.append(f"{where}: unknown service {sid}")
             continue
-        changes = {}
+        changes: dict = {}
         for c in columns:
             if c not in defs:
                 continue
@@ -274,8 +274,8 @@ def load_desired(path, defs, known_services, clear_empty) -> dict:
                 errors.append(f"{where} ({sid}) {c}={text!r}: {e}")
         desired[sid] = changes
     if errors:
-        for e in errors:
-            print(f"Error: {e}", file=sys.stderr)
+        for err in errors:
+            print(f"Error: {err}", file=sys.stderr)
         raise SystemExit(EXIT_USAGE)
     return desired
 

@@ -375,8 +375,8 @@ def records_upload_main(args) -> int:
 def associations_main(args) -> int:
     token = init(args)
     rows = load_csv_rows(args.csv_file, {"action", "type", "id"}, require_values=("id",))
-    want = {"add": set(), "remove": set()}
-    bad = []
+    want: dict[str, set[tuple[str, str]]] = {"add": set(), "remove": set()}
+    bad: list[str] = []
     for r in rows:
         action, typ = r["action"].lower(), r["type"].lower()
         if action not in want or typ not in ASSOC_TYPES:
@@ -409,14 +409,14 @@ def associations_main(args) -> int:
             body = request(base, token, method="POST" if action == "add" else "DELETE",
                            data={"associations": [{"type": t, "id": i} for t, i in items]})
             # HTTP 207 = partial success: per-item statuses in body["associations"].
-            bad = [r for r in (body or {}).get("associations") or []
-                   if int(r.get("status") or 0) >= 400]
-            for r in bad:
-                a = r.get("association") or {}
-                log.error("%s %s %s failed: %s", action, a.get("type"), a.get("id"),
-                          "; ".join(r.get("errors") or []) or r.get("status"))
-            failed += len(bad)
-            ok += len(items) - len(bad)
+            rejected = [res for res in (body or {}).get("associations") or []
+                        if int(res.get("status") or 0) >= 400]
+            for res in rejected:
+                assoc = res.get("association") or {}
+                log.error("%s %s %s failed: %s", action, assoc.get("type"), assoc.get("id"),
+                          "; ".join(res.get("errors") or []) or res.get("status"))
+            failed += len(rejected)
+            ok += len(items) - len(rejected)
         except PDApiError as e:
             if e.is_auth_error:
                 raise

@@ -117,8 +117,8 @@ def load_desired(path, teams) -> list[dict]:
                     "point_of_contact": str(b.get("point_of_contact") or ""),
                     "team_id": team_id})
     if errors:
-        for e in errors:
-            print(f"Error: {path}: {e}", file=sys.stderr)
+        for err in errors:
+            print(f"Error: {path}: {err}", file=sys.stderr)
         raise SystemExit(EXIT_USAGE)
     return out
 

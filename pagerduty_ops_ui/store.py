@@ -5,7 +5,9 @@ from __future__ import annotations
 import functools
 import logging
 import time
+from collections.abc import Sequence
 from datetime import datetime, timezone
+from typing import cast
 
 from sqlalchemy import (
     JSON,
@@ -24,6 +26,7 @@ from sqlalchemy import (
     select,
     update,
 )
+from sqlalchemy.engine import CursorResult, Result
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, load_only, mapped_column
 
@@ -49,8 +52,14 @@ def is_deadlock(error: DBAPIError) -> bool:
     """SQL Server chose this statement as a deadlock victim (SQLSTATE 40001, error 1205): its
     transaction was rolled back, so running it again is safe. SQLite never reports this."""
     orig = getattr(error, "orig", None)
-    args = getattr(orig, "args", ())
+    args: tuple = getattr(orig, "args", ())
     return (bool(args) and str(args[0]) == "40001") or "(1205)" in str(orig)
+
+
+def rowcount(result: Result) -> int:
+    """Rows an UPDATE or DELETE matched. Session.execute is typed as returning a plain
+    Result; for those statements it is a CursorResult, which has rowcount."""
+    return cast(CursorResult, result).rowcount
 
 
 def retries_deadlocks(read):
@@ -365,7 +374,7 @@ class RunStore:
         # only checks it, so its own account needs no rights to change the schema.
         check_schema(self.engine)
 
-    def save(self, run: RunRecord, files: list[RunFile] = ()) -> dict:
+    def save(self, run: RunRecord, files: Sequence[RunFile] = ()) -> dict:
         run_id = run.id
         with Session(self.engine) as session, session.begin():
             session.add(run)
@@ -395,7 +404,7 @@ class RunStore:
                 update(RunRecord)
                 .where(RunRecord.id == dry_run_id, RunRecord.applied_run_id.is_(None))
                 .values(applied_run_id=apply_id))
-            return result.rowcount == 1
+            return rowcount(result) == 1
 
     def release_apply(self, dry_run_id: str, apply_id: str) -> None:
         """Undo a claim when the apply was refused before it ran."""
@@ -425,7 +434,7 @@ class RunStore:
             result = session.execute(
                 update(RunRecord).where(RunRecord.id == run_id, RunRecord.status == QUEUED)
                 .values(status=RUNNING, started_at=self.clock()))
-            return result.rowcount == 1
+            return rowcount(result) == 1
 
     def update(self, run_id: str, **values) -> None:
         with Session(self.engine) as session, session.begin():
@@ -445,7 +454,7 @@ class RunStore:
             result = session.execute(
                 update(RunRecord).where(RunRecord.id == run_id, RunRecord.status == RUNNING)
                 .values(status=FINISHED, finished_at=self.clock(), **values))
-            if result.rowcount != 1:
+            if rowcount(result) != 1:
                 return False
             for f in files or []:
                 f.run_id = run_id
@@ -478,7 +487,7 @@ class RunStore:
                 update(RunRecord).where(RunRecord.id == run_id, RunRecord.status == RUNNING,
                                         RunRecord.cancelled_by.is_(None))
                 .values(cancelled_by=email))
-            return result.rowcount == 1
+            return rowcount(result) == 1
 
     def requeue(self, run_id: str) -> None:
         """Put a Writing run that hadn't started writing back in the queue, in its place."""
@@ -495,7 +504,7 @@ class RunStore:
                 .values(status=FINISHED, outcome="stopped", finished_at=self.clock(),
                         cancelled_by=email,
                         note=f"Cancelled by {email} before it started; nothing was run."))
-            if result.rowcount != 1:
+            if rowcount(result) != 1:
                 return False
             self._write_ledger(session, [run_id])
             return True
@@ -525,8 +534,8 @@ class RunStore:
         the process IDs those Runs had, for the caller to make sure they are gone."""
         note = "Stopped: the service restarted while this Run was executing."
         with Session(self.engine) as session, session.begin():
-            pids = list(session.scalars(select(RunRecord.pid).where(
-                RunRecord.status == RUNNING, RunRecord.pid.is_not(None))))
+            pids = [pid for pid in session.scalars(select(RunRecord.pid).where(
+                RunRecord.status == RUNNING, RunRecord.pid.is_not(None))) if pid is not None]
             interrupted_ids = list(session.scalars(select(RunRecord.id).where(
                 RunRecord.status == RUNNING)))
             for kind_is_apply, text in ((True, f"{note} It may have been partly applied."),
@@ -584,7 +593,7 @@ class RunStore:
                        RunRecord.approval_status == AWAITING,
                        RunRecord.approval_expires_at > now.astimezone(timezone.utc))
                 .values(**values))
-            return result.rowcount == 1
+            return rowcount(result) == 1
 
     def withdraw_approval(self, run_id: str) -> None:
         """A mismatch at apply time withdraws the dry run's Approval (ADR 0011)."""
@@ -621,10 +630,10 @@ class RunStore:
                 update(RunRecord)
                 .where(RunRecord.id == run_id, *self._expired_unannounced(now))
                 .values(approval_expiry_announced_at=now))
-            if result.rowcount != 1:
+            if rowcount(result) != 1:
                 return None
-            run = session.scalar(select(RunRecord).where(RunRecord.id == run_id)
-                                 .execution_options(populate_existing=True))
+            run = session.scalars(select(RunRecord).where(RunRecord.id == run_id)
+                                  .execution_options(populate_existing=True)).one()
             files = session.scalars(select(RunFile).where(RunFile.run_id == run_id)
                                     .order_by(RunFile.id)).all()
             return to_dict(run, list(files), now)
@@ -736,14 +745,14 @@ class RunStore:
         with Session(self.engine) as session, session.begin():
             result = session.execute(update(ScheduleRecord)
                                      .where(ScheduleRecord.id == schedule_id).values(**values))
-            return result.rowcount == 1
+            return rowcount(result) == 1
 
     def delete_schedule(self, schedule_id: str) -> bool:
         """Its Scheduled runs stay in the history, still naming the schedule's ID."""
         with Session(self.engine) as session, session.begin():
             result = session.execute(delete(ScheduleRecord)
                                      .where(ScheduleRecord.id == schedule_id))
-            return result.rowcount == 1
+            return rowcount(result) == 1
 
     @retries_deadlocks
     def due_schedules(self) -> list[ScheduleRecord]:
@@ -765,7 +774,7 @@ class RunStore:
                 .where(ScheduleRecord.id == schedule_id, ScheduleRecord.paused == false(),
                        ScheduleRecord.next_run_at == due_at)
                 .values(next_run_at=next_run_at))
-            return result.rowcount == 1
+            return rowcount(result) == 1
 
     @retries_deadlocks
     def scheduled_runs_to_judge(self) -> list[str]:
@@ -785,4 +794,4 @@ class RunStore:
                 .where(RunRecord.id == run_id, RunRecord.status == FINISHED,
                        RunRecord.drift.is_(None))
                 .values(drift=drift, drift_summary=summary))
-            return result.rowcount == 1
+            return rowcount(result) == 1

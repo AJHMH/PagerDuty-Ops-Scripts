@@ -61,7 +61,8 @@ def sha256_file(path: Path) -> str:
 def input_records(uploads: list[tuple[str, str, bytes]],
                   paths: dict[str, list[str]]) -> list[RunFile]:
     """Inputs as uploaded: hashed from the bytes received, before the command runs."""
-    records, seen = [], {}
+    records: list[RunFile] = []
+    seen: dict[str, int] = {}
     for dest, _filename, data in uploads:
         index = seen.get(dest, 0)
         seen[dest] = index + 1

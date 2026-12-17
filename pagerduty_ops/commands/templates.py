@@ -125,14 +125,15 @@ def load_desired(path) -> list[dict]:
             continue
         out.append(normalize(t))
     if errors:
-        for e in errors:
-            print(f"Error: {path}: {e}", file=sys.stderr)
+        for err in errors:
+            print(f"Error: {path}: {err}", file=sys.stderr)
         raise SystemExit(EXIT_USAGE)
     return out
 
 
 def plan_changes(desired, live, prune) -> tuple[list[dict], list[str]]:
-    errors, by_name = [], {}
+    errors: list[str] = []
+    by_name: dict[str, list[dict]] = {}
     for t in live:
         by_name.setdefault(t["name"].lower(), []).append(t)
     changes = []

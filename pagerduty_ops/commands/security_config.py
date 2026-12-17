@@ -141,8 +141,8 @@ def load_file(path) -> dict:
         elif isinstance(abs_ttl, int) and idle > abs_ttl:
             errors.append(f"{typ}: idle_session_ttl cannot exceed absolute_session_ttl")
     if errors:
-        for e in errors:
-            print(f"Error: {path}: {e}", file=sys.stderr)
+        for err in errors:
+            print(f"Error: {path}: {err}", file=sys.stderr)
         raise SystemExit(EXIT_USAGE)
     doc["ip_allow_lists"] = [_normalize_allow_list(a) for a in doc.get("ip_allow_lists") or []]
     doc["session_configurations"] = sorted(

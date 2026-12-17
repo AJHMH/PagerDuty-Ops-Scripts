@@ -209,7 +209,7 @@ def _plan_schedules(token, team_id, user_ids, errors) -> list[dict]:
             kept = [u for u in users if _layer_user_id(u) not in user_ids]
             if len(kept) == len(users):
                 continue
-            hit |= {_layer_user_id(u) for u in users} & set(user_ids)
+            hit |= set(user_ids) & {_layer_user_id(u) for u in users}
             if not kept:
                 errors.append(f"schedule {schedule.get('summary')!r} layer "
                               f"{layer.get('name')!r} would have no users left; "
@@ -284,8 +284,8 @@ def remove_listed_users(args, token, team_id) -> int:
     policies = (_plan_policies(token, team_id, user_ids, errors)
                 if args.from_escalation_policies else [])
     if errors:
-        for e in errors:
-            log.error("%s", e)
+        for err in errors:
+            log.error("%s", err)
         return _usage(f"{len(errors)} problem(s) found; nothing was changed.")
 
     leaving = [uid for uid in user_ids if uid in members]

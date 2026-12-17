@@ -62,7 +62,7 @@ def build_parser():
     return p
 
 
-def norm_kind(type_value: str) -> str:
+def norm_kind(type_value: str | None) -> str:
     return "business_service" if "business" in (type_value or "") else "service"
 
 

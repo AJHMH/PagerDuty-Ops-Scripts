@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import re
+from typing import cast
 
 from pagerduty_ops.risk import Risk, declarations
 
@@ -110,7 +111,7 @@ def _field(action: argparse.Action, groups: dict[int, int], prog: str) -> dict |
 
 
 def _section(parser: argparse.ArgumentParser, cap_flags=()
-             ) -> tuple[list[dict], argparse._SubParsersAction]:
+             ) -> tuple[list[dict], argparse._SubParsersAction | None]:
     groups = {id(a): i for i, g in enumerate(parser._mutually_exclusive_groups)
               for a in g._group_actions}
     fields, subparsers = [], None
@@ -132,19 +133,21 @@ def form_for(entry: CommandEntry) -> dict:
     declaration = declarations(module)[entry.builder]
     fields, subparsers = _section(
         parser, declaration.cap_flags if isinstance(declaration, Risk) else ())
-    form = {"name": entry.name, "description": parser.description or "",
+    form: dict = {"name": entry.name, "description": parser.description or "",
             "fields": fields, "subcommands": None,
             "writes": declaration.writes if isinstance(declaration, Risk) else None}
     if subparsers is not None:
         helps = {a.dest: a.help for a in subparsers._choices_actions}
         form["subcommands"] = []
         for name, sub in subparsers.choices.items():
-            sub_fields, nested = _section(sub, declaration[name].cap_flags)
+            # A command with subcommands declares its risk per subcommand.
+            sub_risk = cast("dict[str, Risk]", declaration)[name]
+            sub_fields, nested = _section(sub, sub_risk.cap_flags)
             if nested is not None:
                 raise UnsupportedArgument(f"{entry.name} {name}: nested subcommands")
             form["subcommands"].append({
                 "name": name, "help": helps.get(name) or sub.description or "",
-                "fields": sub_fields, "writes": declaration[name].writes})
+                "fields": sub_fields, "writes": sub_risk.writes})
     return form
 
 
@@ -235,6 +238,6 @@ def build_argv(form: dict, subcommand: str | None, values: dict,
         raise BadValues(f"not a file field: {', '.join(sorted(not_files))}")
     argv = [arg for f in sections[0] for arg in _emit(f, values.get(f["dest"]), uploads)]
     if len(sections) > 1:
-        argv.append(subcommand)
+        argv.append(cast(str, subcommand))  # the subcommand section was found by this name
         argv += [arg for f in sections[1] for arg in _emit(f, values.get(f["dest"]), uploads)]
     return argv

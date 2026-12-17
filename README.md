@@ -126,10 +126,11 @@ pip install -e ".[dev,ui]"
 pre-commit install                      # ruff + gitleaks on every commit
 python -m pytest -v                     # unit + UI service tests (mocked HTTP, no token needed)
 ruff check .                            # lint
+python -m mypy                          # typecheck the Python packages
 PD_TEST_TOKEN=... python -m pytest tests/integration -v   # opt-in, read-only
 ```
 
-CI (`.github/workflows/ci.yml`) runs lint, the unit and UI service suites on Python 3.10/3.12 (Linux) and 3.12 (Windows), the front-end typecheck/build/audit, `pip-audit`, and a gitleaks history scan on every push/PR. Releases are tag-driven (`v*.*.*` → `release.yml` builds and publishes artifacts).
+CI (`.github/workflows/ci.yml`) runs lint, a mypy typecheck, the unit and UI service suites on Python 3.10/3.12 (Linux) and 3.12 (Windows), the front-end typecheck/build/audit, `pip-audit`, and a gitleaks history scan on every push/PR. Releases are tag-driven (`v*.*.*` → `release.yml` builds and publishes artifacts).
 
 One branch per feature; one PR per branch into `main` (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
