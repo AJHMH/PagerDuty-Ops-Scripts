@@ -159,7 +159,9 @@ cython_debug/
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #.idea/
 
-# Claude
-.claude/
+# Claude: personal files stay local; shared settings and hooks are committed
+.claude/*
+!.claude/settings.json
+!.claude/hooks/
 # Rehearsal receipts (local proof of sub-prod runs) and generated plans
 .pd_ops_receipts/

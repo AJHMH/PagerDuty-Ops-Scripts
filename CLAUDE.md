@@ -89,6 +89,11 @@ gitleaks history scan. Run the unit suite and ruff before every commit.
   arguments, never logged, never committed. Log only the redacted error envelope.
 - Ruff line length 100; match surrounding style.
 
+## Never do (Claude)
+
+- Don't run a mutating command with `-y/--yes`; run it with `--dry-run` and give the user the
+  real command, because that would be a live write to PagerDuty or ServiceNow (a hook blocks this).
+
 ## Branching and pull requests
 
 - One branch per feature (`feature/<topic>`), one PR per branch into `main`.

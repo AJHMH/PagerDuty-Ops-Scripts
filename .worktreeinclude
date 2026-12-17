@@ -1,0 +1,2 @@
+# Untracked files a new worktree needs. Worktrees only get git-tracked files.
+.claude/settings.local.json
