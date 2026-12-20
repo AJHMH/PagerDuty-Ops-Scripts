@@ -89,7 +89,7 @@ def test_demo_sample_output_runs():
     """The no-token demo runs with only the declared dependencies installed."""
     result = subprocess.run(
         [sys.executable, str(REPO_ROOT / "demo_sample_output.py")],
-        capture_output=True, text=True, timeout=60, cwd=REPO_ROOT,
+        capture_output=True, encoding="utf-8", timeout=60, cwd=REPO_ROOT,
     )
     assert result.returncode == 0, result.stderr
     assert "PagerDuty Export IDs Demo" in result.stdout
