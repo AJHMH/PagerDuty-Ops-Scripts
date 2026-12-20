@@ -8,6 +8,7 @@ without requiring actual PagerDuty API access.
 """
 
 import json
+import sys
 from tabulate import tabulate
 
 def demo_export_ids():
@@ -257,4 +258,6 @@ def main():
     print("📖 For detailed usage instructions, see README.md")
 
 if __name__ == "__main__":
+    # The demo prints emoji; the Windows console's default code page can't encode them.
+    sys.stdout.reconfigure(encoding="utf-8")
     main()
