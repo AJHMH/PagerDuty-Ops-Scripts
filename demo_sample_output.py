@@ -8,7 +8,6 @@ without requiring actual PagerDuty API access.
 """
 
 import json
-from prettytable import PrettyTable
 from tabulate import tabulate
 
 def demo_export_ids():
@@ -57,12 +56,7 @@ def demo_export_ids():
         }
     ]
     
-    table = PrettyTable()
-    table.field_names = list(sample_data[0].keys())
-    for row in sample_data:
-        table.add_row(list(row.values()))
-    
-    print(table)
+    print(tabulate(sample_data, headers="keys", tablefmt="grid"))
     print()
 
 def demo_team_members():
