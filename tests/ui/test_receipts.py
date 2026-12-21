@@ -5,7 +5,7 @@ shared receipts store; the engine still does the check, and nothing in the UI sk
 
 import json
 
-from conftest import OPERATOR, admin_header, finished, wait
+from conftest import OPERATOR, admin_header, explain, finished, wait
 
 ANN = OPERATOR
 BOB = admin_header("PD-Ops-Operator", email="bob@dallas.gov", name="Bob")
@@ -27,7 +27,7 @@ def dry_run(client, instance, headers=ANN, items=SETTING):
 
 def reviewed(client, instance, headers=ANN, items=SETTING):
     dry = dry_run(client, instance, headers, items)
-    assert dry["outcome"] == "succeeded", dry
+    assert dry["outcome"] == "succeeded", explain(dry)
     assert client.post(f"/api/runs/{dry['id']}/review", headers=headers).status_code == 200
     return dry
 
@@ -69,7 +69,7 @@ def test_a_receipt_written_by_one_admin_unlocks_production_for_another(client, s
 def test_production_without_a_receipt_is_refused_with_the_engines_reason(client, settings,
                                                                          sn_instances):
     refused = dry_run(client, "dallastx")
-    assert (refused["outcome"], refused["exit_code"]) == ("usage-error", 2)
+    assert (refused["outcome"], refused["exit_code"]) == ("usage-error", 2), explain(refused)
     assert "refusing to write to production: no rehearsal receipt" in refused["stderr"]
     assert refused["stdout"] == ""
     # A failed dry run can't be reviewed, so it can never be applied.

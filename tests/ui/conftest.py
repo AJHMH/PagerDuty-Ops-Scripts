@@ -221,6 +221,12 @@ def wait(client, run_id, headers=None, timeout=30.0):
         time.sleep(0.05)
 
 
+def explain(run):
+    """A finished Run's outcome in full, for an assertion message (pytest cuts a dict short)."""
+    return "\n".join(f"{key}: {run.get(key)!r}"
+                     for key in ("command", "argv", "outcome", "exit_code", "message", "stderr"))
+
+
 def finished(client, response, headers=None):
     """The Run a successful POST started, once it has finished in the background."""
     assert response.status_code == 201, response.text
