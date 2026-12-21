@@ -3,21 +3,17 @@
 Work that was discussed and deliberately deferred. Each entry records the agreed design so it
 can be picked up without re-deciding it.
 
-## Tabled: incident storm cleanup (`pd-incidents`)
+## Decided not to build: incident storm cleanup (`pd-incidents`)
 
-Status: **tabled by the maintainer** (2026-11-20). Agreed design so far:
+Status: **declined by the maintainer** (2026-12-20). It was tabled on 2026-11-20 and will not be
+implemented. Reopen it only as a new proposal.
 
-- **Purpose:** clean up incident storms (not routine mass-resolve of stale incidents).
-- **Selection:** `--service` (repeatable), `--since 2h` (required), `--status` (default
-  `triggered,acknowledged`), optional `--title-regex`. Or a CSV of incident IDs.
-- **`storm-plan`:** groups matched incidents by service plus a normalized title and writes a
-  plan with one merge target per group (the **oldest** incident). Review, then `storm-apply`.
-- **Actions:** `merge` (default), `resolve`, `ack`, `reassign --to EP/user`, `set-priority`.
-- **API:** `PUT /incidents` (bulk manage, max 250 per call, own rate limit),
-  `PUT /incidents/{id}/merge`. `PD_FROM_EMAIL` is required.
-- **Safety:** always shows the matched set; `--max-incidents` defaults to 500 and higher values
-  must be explicit; merges must stay within one service unless `--allow-cross-service`. Uses
-  the same plan → review → apply flow and `--dry-run` / `-y` contract as everything else.
+The design that had been agreed, kept for reference: select incidents by service, a required
+`--since` window, status and an optional title regex (or a CSV of IDs); `storm-plan` groups them
+by service and normalized title with the oldest incident as the merge target; `storm-apply` runs
+merge (default), resolve, ack, reassign or set-priority through `PUT /incidents` (max 250 per
+call) and `PUT /incidents/{id}/merge`, with `--max-incidents` defaulting to 500 and merges kept
+within one service unless `--allow-cross-service`.
 
 ## Candidates from the PagerDuty API schema (not yet discussed)
 

@@ -1,5 +1,10 @@
 # Production-Readiness Audit — PagerDuty-Ops-Scripts
 
+> **Historical, superseded.** This audit describes the repo as it was in June 2026 (`cf8a640`),
+> before the `pagerduty_ops` package, the test suite, CI, retries and exit codes existed. Its
+> findings have since been addressed (see `CHANGELOG.md`, releases 1.0.0 and later), so don't
+> read it as the current state. It is kept for the record.
+
 **Audited:** 2026-06-11, commit `cf8a640` (main)
 **Auditor scope:** all 26 tracked Python files, CI config, docs, git history
 **Note:** the repo is pure Python (not PowerShell). Flat layout: 24 CLI scripts + `pd_common.py` shared helpers + `demo_sample_output.py`. No `tests/` directory is tracked in git (local `tests/__pycache__` artifacts are stale leftovers from an untracked refactor).

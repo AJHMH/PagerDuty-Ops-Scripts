@@ -5,6 +5,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: [SemVer](
 
 ## [Unreleased]
 
+### Added
+- A mypy typecheck of `pagerduty_ops` and `pagerduty_ops_ui` in CI (`python -m mypy`), with
+  the 82 errors it found fixed. No intended behavior change (#113).
+- Claude Code guardrail hooks (`.claude/`): a live write with `-y/--yes` and no `--dry-run` is
+  blocked, Python edits get `ruff check --fix`, and the unit tests run before Claude finishes
+  (#111).
+
 ### Changed
 - Package metadata declares the license as an SPDX expression (`license = "MIT"`, with
   `license-files`), replacing the `license = { file = ... }` table that setuptools deprecated
@@ -14,7 +21,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: [SemVer](
 ### Fixed
 - The UI service's tests failed on and off (mostly on Windows CI) with SQLite's
   "database is locked": a Run could end `failed` with no exit code. The Run store now opens
-  SQLite in WAL mode with a 30-second lock wait. SQL Server, used in production, is unchanged.
+  SQLite in WAL mode with a 30-second lock wait. SQL Server, used in production, is unchanged
+  (#115).
+- `python demo_sample_output.py` crashed with `No module named 'prettytable'`; it now renders
+  with `tabulate` and prints UTF-8, and a test runs it (#114).
+
+### Security
+- The front end's Vite is upgraded from 8.3.5 to 8.4.4 for GHSA-p4f5-76q4-ffq7 (a critical
+  remote code execution in the dev server). CI's SQL Server image is re-pinned to a digest
+  that is still served (#112).
 
 ## [1.2.0] - 2026-11-25
 
