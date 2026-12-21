@@ -6,7 +6,7 @@ irreversibility is judged by the engine's own assess(). The clock is controllabl
 import json
 
 import pytest
-from conftest import OPERATOR, VIEWER, admin_header, finished, wait, wait_until
+from conftest import OPERATOR, VIEWER, admin_header, explain, finished, wait, wait_until
 
 OTHER_APPROVER = admin_header("PD-Ops-Approver", email="cat@dallas.gov", name="Cat")
 APPROVING_REQUESTER = admin_header("PD-Ops-Approver", email="ann@dallas.gov", name="Ann")
@@ -24,7 +24,7 @@ def reviewed(client, command="ui-writer", values=None, files=None, headers=OPERA
     else:
         response = client.post("/api/runs", json=body, headers=headers)
     dry = finished(client, response)
-    assert dry["outcome"] == "succeeded", dry
+    assert dry["outcome"] == "succeeded", explain(dry)
     assert client.post(f"/api/runs/{dry['id']}/review", headers=headers).status_code == 200
     return dry
 

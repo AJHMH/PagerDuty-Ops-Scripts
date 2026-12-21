@@ -11,6 +11,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: [SemVer](
   (it stops building such projects after 2027-02-18). Building from source now needs
   setuptools 77 or later; pip fetches it automatically.
 
+### Fixed
+- The UI service's tests failed on and off (mostly on Windows CI) with SQLite's
+  "database is locked": a Run could end `failed` with no exit code. The Run store now opens
+  SQLite in WAL mode with a 30-second lock wait. SQL Server, used in production, is unchanged.
+
 ## [1.2.0] - 2026-11-25
 
 There is no 1.1.0 release: a `v1.1.0` tag from April pointed at a commit whose version was

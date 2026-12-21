@@ -20,6 +20,7 @@ from sqlalchemy import (
     UnicodeText,
     create_engine,
     delete,
+    event,
     false,
     func,
     or_,
@@ -365,11 +366,33 @@ def to_dict(run: RunRecord, files: list[RunFile], now: datetime | None = None) -
     }
 
 
+# SQLite (the tests' database) waits this long for a lock before "database is locked".
+SQLITE_BUSY_SECONDS = 30
+
+
+def make_engine(database_url: str):
+    """The store's engine. On SQLite, WAL journaling, so reads never wait on a write and a
+    write never waits on reads; the service's threads (the executor, the writer, the purge,
+    Teams, the scheduler) and the request handlers share one database file. With the default
+    journal, a slow runner (Windows CI) could keep one waiting past its 5-second timeout."""
+    if not database_url.startswith("sqlite"):
+        return create_engine(database_url)
+    engine = create_engine(database_url, connect_args={"timeout": SQLITE_BUSY_SECONDS})
+
+    @event.listens_for(engine, "connect")
+    def _wal(dbapi_connection, _record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.close()
+
+    return engine
+
+
 class RunStore:
     def __init__(self, database_url: str, clock=None, ledger_enabled: bool = True):
         self.clock = clock or utc_now  # judges Approval expiry and Run age (tests move it on)
         self.ledger_enabled = ledger_enabled  # PD_UI_LEDGER; see ADR 0013 and #76
-        self.engine = create_engine(database_url)
+        self.engine = make_engine(database_url)
         # The schema comes from migrations, applied by pd-ui-migrate (#70); the service
         # only checks it, so its own account needs no rights to change the schema.
         check_schema(self.engine)
