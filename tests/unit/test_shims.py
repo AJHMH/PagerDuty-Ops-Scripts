@@ -83,3 +83,13 @@ def test_every_script_target_exists_and_declares_its_risk():
         module = importlib.import_module(f"pagerduty_ops.commands.{module_name}")
         assert callable(getattr(module, attr)), name
         assert BUILDER_FOR_ENTRY[attr] in declarations(module), name
+
+
+def test_demo_sample_output_runs():
+    """The no-token demo runs with only the declared dependencies installed."""
+    result = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "demo_sample_output.py")],
+        capture_output=True, encoding="utf-8", timeout=60, cwd=REPO_ROOT,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "PagerDuty Export IDs Demo" in result.stdout

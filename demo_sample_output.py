@@ -8,7 +8,7 @@ without requiring actual PagerDuty API access.
 """
 
 import json
-from prettytable import PrettyTable
+import sys
 from tabulate import tabulate
 
 def demo_export_ids():
@@ -57,12 +57,7 @@ def demo_export_ids():
         }
     ]
     
-    table = PrettyTable()
-    table.field_names = list(sample_data[0].keys())
-    for row in sample_data:
-        table.add_row(list(row.values()))
-    
-    print(table)
+    print(tabulate(sample_data, headers="keys", tablefmt="grid"))
     print()
 
 def demo_team_members():
@@ -263,4 +258,6 @@ def main():
     print("📖 For detailed usage instructions, see README.md")
 
 if __name__ == "__main__":
+    # The demo prints emoji; the Windows console's default code page can't encode them.
+    sys.stdout.reconfigure(encoding="utf-8")
     main()
