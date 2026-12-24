@@ -80,8 +80,15 @@ never leaves a rotation without its team.
 - `remove_member` warns when the user is still on that team's schedules. Use
   `pd-remove-team-members` to take them off rotations; editing schedule layers stays out of
   `pd-reorg`'s scope.
-- Removals that hit an already-removed object (HTTP 404) count as done, so apply is safe to
-  re-run.
+- `apply` compares every item with live PagerDuty before the first write, and so does its
+  `--dry-run`, which therefore needs a working token. Each preview line ends with what is
+  there now, for example `[now responder]`.
+  - What is already done is skipped, so apply is safe to re-run.
+  - An item the plan no longer describes is refused, and the run exits 1: make a new plan. For
+    example, the person has left the team, is now the account owner, or already has another
+    role on the team they were to join.
+- When an addition is refused or fails, a removal of the same user or resource is held back.
+- Removals that hit an already-removed object (HTTP 404) count as done.
 - Schedule ownership changes use `GET`/`PUT /schedules/{id}`, which keeps the schedule's layers.
 
 `pd-validate --plan-out` writes the same plan format, so its remediations are applied with
