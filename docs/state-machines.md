@@ -263,7 +263,7 @@ The slot is free or held by one apply. The writer is one thread, so it can hold 
 |---|---|---|
 | Loading | The Run arrives | Shown |
 | Loading | The read fails | Error; reload to try again |
-| Shown | The Run can still change | read again after 1 s, or 10 s for an open Approval or undecided Drift |
+| Shown | The Run can still change | read again after 1 s, or 10 s for an open Approval, an unfinished apply of this dry run, or undecided Drift |
 | Shown | A read fails | Out of date: the last Run stays, with a notice; next try after 2, 4, 8, then every 10 s |
 | Out of date | A read works | Shown |
 | Shown | A step returns this Run | Shown, updated |

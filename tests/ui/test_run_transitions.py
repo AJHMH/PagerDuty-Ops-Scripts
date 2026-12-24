@@ -55,6 +55,10 @@ def test_a_database_error_after_an_apply_keeps_its_real_outcome(client, monkeypa
     assert ledger_outcomes(client, applied["id"]) == ["succeeded"]
 
 
+def test_retries_keep_their_longest_wait_however_long_an_outage_lasts():
+    assert [executor_module.backoff(n) for n in (1, 2, 7, 5000)] == [0.5, 1.0, 30.0, 30.0]
+
+
 def test_a_database_error_before_a_run_starts_does_not_leave_it_running(client, monkeypatch):
     real, failed = RunStore.record, []
 
@@ -202,6 +206,17 @@ def test_a_claim_by_an_apply_that_was_never_stored_is_released_at_startup(
     with service() as client:
         assert run(client, dry["id"])["applied_run_id"] is None
         assert run(client, applied["id"])["applied_run_id"] == kept["id"]  # a real one stays
+
+
+def test_a_claimed_dry_run_says_how_far_its_apply_is(client, settings):
+    # So an open page knows whether the claim can still be released.
+    dry = reviewed(client)
+    assert run(client, dry["id"])["applied_run_status"] is None
+    settings.extra_env["UI_FIXTURE_APPLY_SLEEP"] = "1"
+    queued = apply(client, dry["id"])
+    assert run(client, dry["id"])["applied_run_status"] in ("queued", "running")
+    wait(client, queued["id"])
+    assert run(client, dry["id"])["applied_run_status"] == "finished"
 
 
 def test_an_apply_that_did_not_run_frees_its_dry_run_in_the_same_step(client, settings):

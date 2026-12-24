@@ -6,7 +6,8 @@ export const POLL_MS = 1000;
 export const APPROVAL_POLL_MS = 10000;
 export const MAX_RETRY_MS = 10000;
 
-type Watched = Pick<Run, "status" | "kind" | "approval" | "schedule_id" | "drift">;
+type Watched = Pick<Run, "status" | "kind" | "approval" | "schedule_id" | "drift"
+  | "applied_run_status">;
 
 // How long until the shown Run is read again, or null once nothing about it can change.
 // `failures` counts the reads that failed since the last one that worked: each waits longer,
@@ -17,9 +18,11 @@ export function nextPoll(run: Watched, failures: number): number | null {
   // open shows it without a reload (#77).
   const approvalOpen = run.kind === "dry-run"
     && (run.approval?.status === "awaiting-approval" || run.approval?.status === "approved");
+  // An apply that wrote nothing frees its dry run, which can then be applied again.
+  const applyPending = run.applied_run_status !== null && run.applied_run_status !== "finished";
   // A finished Scheduled run's Drift is decided on the scheduler's next tick (#80).
   const driftPending = !unfinished && run.schedule_id !== null && run.drift === null;
-  if (!unfinished && !approvalOpen && !driftPending) return null;
+  if (!unfinished && !approvalOpen && !applyPending && !driftPending) return null;
   const wait = unfinished ? POLL_MS : APPROVAL_POLL_MS;
   return failures ? Math.max(wait, Math.min(MAX_RETRY_MS, POLL_MS * 2 ** failures)) : wait;
 }

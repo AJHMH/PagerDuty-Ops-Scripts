@@ -61,7 +61,8 @@ class Cancel(threading.Event):
 
 def backoff(failures: int) -> float:
     """Seconds to wait after this many database errors in a row."""
-    return min(MAX_BACKOFF_SECONDS, 0.5 * 2 ** (failures - 1))
+    # The exponent is capped too: a long outage would overflow a float.
+    return min(MAX_BACKOFF_SECONDS, 0.5 * 2 ** min(failures - 1, 10))
 
 
 class Executor:

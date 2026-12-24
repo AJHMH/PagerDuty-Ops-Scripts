@@ -437,7 +437,10 @@ class RunStore:
                 return None
             files = session.scalars(select(RunFile).where(RunFile.run_id == run_id)
                                     .order_by(RunFile.id)).all()
-            return to_dict(run, list(files), self.clock())
+            applied = None if run.applied_run_id is None else session.scalar(
+                select(RunRecord.status).where(RunRecord.id == run.applied_run_id))
+            # Until its apply has finished, a dry run's claim can still be released.
+            return {**to_dict(run, list(files), self.clock()), "applied_run_status": applied}
 
     def mark_reviewed(self, run_id: str, email: str) -> None:
         self.update(run_id, reviewed_by=email, reviewed_at=self.clock())

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { afterStep, nextPoll } from "../src/runState.ts";
 
 const run = (over = {}) => ({ status: "finished", kind: "report", approval: null,
-  schedule_id: null, drift: null, ...over });
+  applied_run_status: null, schedule_id: null, drift: null, ...over });
 
 test("an executing Run is read every second until it finishes", () => {
   assert.equal(nextPoll(run({ status: "queued" }), 0), 1000);
@@ -24,6 +24,14 @@ test("a finished Run is still read while its Approval or Drift can change", () =
   }
   assert.equal(nextPoll(run({ schedule_id: "s" }), 0), 10000);
   assert.equal(nextPoll(run({ schedule_id: "s", drift: false }), 0), null);
+});
+
+test("a dry run is read until its apply has finished, because that can free it again", () => {
+  const claimed = (applied_run_status) => nextPoll(
+    run({ kind: "dry-run", approval: { status: "used" }, applied_run_status }), 0);
+  assert.equal(claimed("queued"), 10000);
+  assert.equal(claimed("running"), 10000);
+  assert.equal(claimed("finished"), null);
 });
 
 test("a step's late answer never touches another Run's page", () => {
