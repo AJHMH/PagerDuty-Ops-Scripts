@@ -20,7 +20,7 @@ from collections import defaultdict
 from datetime import datetime
 
 from ..api import PDApiError, paginate, request
-from ..bulkops import load_csv_rows, parse_iso8601
+from ..bulkops import drop_repeats, load_csv_rows, parse_iso8601
 from ..cli import EXIT_OK, EXIT_USAGE, confirm, finish_bulk, init, standard_parser
 from ..log import get_logger
 from ..risk import writes_with_dry_run
@@ -29,6 +29,7 @@ log = get_logger("schedule_overrides")
 
 ACTIONS = ("create", "delete")
 REQUIRED = {"action", "schedule_id", "start", "end"}
+V3_KEYS = ("overridden_user_id", "rotation_id", "custom_shift_id")
 
 
 RISK = writes_with_dry_run()
@@ -94,7 +95,7 @@ def load_rows(path, token, v3: bool) -> list[dict]:
         if v3 and bool(r.get("rotation_id")) == bool(r.get("custom_shift_id")):
             errors.append(f"line {r['_line']}: --v3 rows need exactly one of rotation_id / "
                           "custom_shift_id")
-        out.append({"line": r["_line"], "action": action, "schedule_id": r["schedule_id"],
+        out.append({"_line": r["_line"], "action": action, "schedule_id": r["schedule_id"],
                     "user_id": user, "overridden_user_id": replaced, "start": start, "end": end,
                     "rotation_id": r.get("rotation_id", ""),
                     "custom_shift_id": r.get("custom_shift_id", "")})
@@ -102,7 +103,29 @@ def load_rows(path, token, v3: bool) -> list[dict]:
         for e in errors:
             print(f"Error: {e}", file=sys.stderr)
         raise SystemExit(EXIT_USAGE)
-    return out
+    return consistent_rows(out)
+
+
+def override_key(row: dict) -> tuple:
+    """What makes two rows the same override (see _match)."""
+    return (row["schedule_id"], row["user_id"], row["start"], row["end"],
+            *(row[k] or "" for k in V3_KEYS))
+
+
+def consistent_rows(rows: list[dict]) -> list[dict]:
+    """The rows without repeats. Exits 2 if one override is both created and deleted: it would
+    be created when absent and deleted when present, so every run would flip it."""
+    actions: dict[tuple, dict] = {}
+    contradictions = 0
+    for r in rows:
+        other = actions.setdefault(override_key(r), r)
+        if other["action"] != r["action"]:
+            print(f"Error: lines {other['_line']} and {r['_line']} create and delete the same "
+                  "override; keep one", file=sys.stderr)
+            contradictions += 1
+    if contradictions:
+        raise SystemExit(EXIT_USAGE)
+    return drop_repeats(rows, override_key)
 
 
 def _parse(ts):
@@ -129,9 +152,6 @@ def existing_overrides(token, schedule_id, since, until, v3) -> list[dict]:
     return [{"id": o.get("id"), "user_id": (o.get("user") or {}).get("id"),
              "start": _parse(o["start"]), "end": _parse(o["end"])}
             for o in body.get("overrides") or [] if o.get("start")]
-
-
-V3_KEYS = ("overridden_user_id", "rotation_id", "custom_shift_id")
 
 
 def _match(existing, row, v3=False):
@@ -189,7 +209,7 @@ def main(argv=None) -> int:
             elif r["action"] == "delete" and found:
                 missing_id = [o for o in found if not o.get("id")]
                 if missing_id:
-                    print(f"Error: line {r['line']}: PagerDuty returned the matching override "
+                    print(f"Error: line {r['_line']}: PagerDuty returned the matching override "
                           "without an ID, so it cannot be deleted safely.", file=sys.stderr)
                     return EXIT_USAGE
                 deletes.extend((sid, o["id"], r) for o in found)
@@ -229,7 +249,7 @@ def main(argv=None) -> int:
         succeeded += len(srows) - len(bad)
     for sid, oid, r in deletes:
         if args.dry_run:
-            print(f"[dry-run] delete override {oid} on {sid} (line {r['line']})", file=sys.stderr)
+            print(f"[dry-run] delete override {oid} on {sid} (line {r['_line']})", file=sys.stderr)
             succeeded += 1
             continue
         try:

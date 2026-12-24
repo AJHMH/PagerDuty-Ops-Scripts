@@ -191,7 +191,15 @@ def apply_main(args) -> int:
             log.info("Re-run with --apply -y to write these changes.")
         return EXIT_OK
     failed = 0
+    create_failed = False
     for c in changes:
+        if c["action"] == "delete" and create_failed:
+            # A rename in the file is a create and a delete: without the first, the second
+            # would lose the business service for good.
+            log.error("skipped: %s: a create failed, and this may be the same business service "
+                      "under its old name; re-run after fixing it", describe(c))
+            failed += 1
+            continue
         try:
             if c["action"] == "create":
                 request("business_services", token, method="POST", data=_body(c["desired"]))
@@ -207,6 +215,7 @@ def apply_main(args) -> int:
             if c["action"] == "delete" and e.status_code == 404:
                 continue
             log.error("failed: %s: %s", describe(c), e)
+            create_failed = create_failed or c["action"] == "create"
             failed += 1
     return EXIT_FAILURES if failed else EXIT_OK
 

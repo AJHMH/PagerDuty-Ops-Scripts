@@ -286,14 +286,28 @@ def apply_main(args) -> int:
         return EXIT_FAILURES if errors else EXIT_OK
 
     failed = 0
+    create_failed: set[str] = set()  # bases where a field or option couldn't be created
     for c in changes:
+        deletes = c["action"] in ("delete_field", "delete_option")
+        if deletes and c["base"] in create_failed:
+            # A rename in the file is a create and a delete: without the first, the second
+            # would lose the field and its data for good.
+            log.error("skipped: %s: a create there failed, and this may be its old name; "
+                      "re-run after fixing it", describe(c))
+            failed += 1
+            continue
         try:
             execute(token, c)
             log.info("applied: %s", describe(c))
         except PDApiError as e:
             if e.is_auth_error:
                 raise
+            if deletes and e.status_code == 404:
+                log.info("already gone: %s", describe(c))
+                continue
             log.error("failed: %s: %s", describe(c), e)
+            if c["action"] in ("create_field", "create_option"):
+                create_failed.add(c["base"])
             failed += 1
     return EXIT_FAILURES if failed or errors else EXIT_OK
 

@@ -337,8 +337,8 @@ def test_patch_role_partial_failure_exit_code(monkeypatch, token):
             {"id": "U2", "name": "Bob", "role": "user"},
         ], "more": False},
     )
-    responses.patch(f"{PD_API_BASE}/users/U1", json={"user": {"id": "U1"}})
-    responses.patch(f"{PD_API_BASE}/users/U2", status=400,
+    responses.put(f"{PD_API_BASE}/users/U1", json={"user": {"id": "U1"}})
+    responses.put(f"{PD_API_BASE}/users/U2", status=400,
                     json={"error": {"message": "bad"}})
     from pagerduty_ops.commands.patch_role import main
 

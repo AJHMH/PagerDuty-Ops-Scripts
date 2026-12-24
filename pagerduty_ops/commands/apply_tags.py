@@ -40,6 +40,7 @@ def load_rows(path) -> list[dict]:
         require_values=("entity_id", "tag_label"),
     )
     valid, errors = [], []
+    asked: dict[tuple, dict] = {}  # (entity, tag) -> the first row that names it
     for row in rows:
         entity_type = row["entity_type"]
         action = row["action"].lower()
@@ -49,6 +50,13 @@ def load_rows(path) -> list[dict]:
             continue
         if action not in VALID_ACTIONS:
             errors.append(f"line {row['_line']}: unknown action {action!r} (expected add|remove)")
+            continue
+        tag = (entity_type, row["entity_id"], row["tag_label"])
+        first = asked.setdefault(tag, {**row, "action": action})
+        if first["action"] != action:
+            errors.append(f"line {row['_line']}: {action}s tag {row['tag_label']!r} on "
+                          f"{entity_type}/{row['entity_id']}, but line {first['_line']} "
+                          f"{first['action']}s it")
             continue
         valid.append({**row, "action": action})
     if errors:

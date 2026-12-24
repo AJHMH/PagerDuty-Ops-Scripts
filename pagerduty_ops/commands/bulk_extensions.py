@@ -11,7 +11,7 @@ import sys
 from urllib.parse import urlparse
 
 from ..api import PDApiError, fetch_all, request
-from ..bulkops import load_csv_rows
+from ..bulkops import drop_repeats, load_csv_rows
 from ..cli import confirm, finish_bulk, init, standard_parser
 from ..log import get_logger
 from ..risk import writes_with_dry_run
@@ -61,7 +61,8 @@ def find_schema(token, name_substring) -> dict:
 def resolve_services(token, args) -> list[dict]:
     if args.services_csv:
         rows = load_csv_rows(args.services_csv, {"service_id"}, require_values=("service_id",))
-        return [{"id": r["service_id"], "name": r["service_id"]} for r in rows]
+        return [{"id": r["service_id"], "name": r["service_id"]}
+                for r in drop_repeats(rows, lambda r: r["service_id"])]
     return fetch_all("services", token, name_filter=args.service_filter, label="services")
 
 

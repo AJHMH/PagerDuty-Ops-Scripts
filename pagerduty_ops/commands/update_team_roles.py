@@ -33,7 +33,7 @@ def set_member_role(token, team_id, user_id, role, dry_run=False) -> bool:
     if dry_run:
         return True
     try:
-        request(f"teams/{team_id}/members/{user_id}", token, method="PUT",
+        request(f"teams/{team_id}/users/{user_id}", token, method="PUT",
                 data={"role": role})
         return True
     except PDApiError as e:

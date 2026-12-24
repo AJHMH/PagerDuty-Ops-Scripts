@@ -11,6 +11,9 @@ Plan ops (also produced by `pd-validate --plan-out`):
 Services cannot be moved directly: PagerDuty derives a service's team from its
 escalation policy. Services listed in YAML are verified against the planned EP
 ownership and the plan is refused if they would not end up on the team.
+
+Apply (and its --dry-run) first compares every item with live PagerDuty: what is already done
+is skipped, and an item the plan no longer describes correctly is refused, not written.
 """
 
 from __future__ import annotations
@@ -21,7 +24,7 @@ from collections import defaultdict
 
 import yaml
 
-from ..api import PDApiError, request
+from ..api import PDApiError, paginate, request
 from ..bulkops import load_csv_rows
 from ..cli import (
     EXIT_OK,
@@ -36,6 +39,7 @@ from ..log import get_logger
 from ..pdstate import PDState, ref_ids
 from ..plan import load_plan, new_plan, plan_hash, write_plan
 from ..risk import READ_ONLY, writes_with_dry_run
+from .patch_role import user_body
 
 log = get_logger("reorg")
 
@@ -428,7 +432,7 @@ def _delete_ok_if_gone(endpoint, token):
             raise
 
 
-def apply_item(token, item):
+def apply_item(token, item, live: LiveState):
     op = item["op"]
     if op in ("add_member", "set_team_role"):
         request(f"teams/{item['team_id']}/users/{item['user_id']}", token, method="PUT",
@@ -437,7 +441,8 @@ def apply_item(token, item):
         _delete_ok_if_gone(f"teams/{item['team_id']}/users/{item['user_id']}", token)
     elif op == "set_account_role":
         request(f"users/{item['user_id']}", token, method="PUT",
-                data={"user": {"type": "user", "role": item["role"]}})
+                data={"user": {**user_body(live.user(item["user_id"]) or {}),
+                               "role": item["role"]}})
     elif op == "move_resource" and item["kind"] == "escalation_policy":
         request(f"teams/{item['to_team']}/escalation_policies/{item['id']}", token, method="PUT")
         if item.get("from_team"):
@@ -480,6 +485,104 @@ def validate_items(items) -> list[str]:
     return problems
 
 
+# ---------------- live state ----------------
+
+DONE, TODO, REFUSED = "done", "todo", "refused"
+
+
+class LiveState:
+    """What PagerDuty looks like now, for the objects a plan names; each is read once. An
+    object that doesn't exist (404) is None."""
+
+    def __init__(self, token):
+        self.token = token
+        self._members: dict[str, dict | None] = {}
+        self._objects: dict[tuple[str, str], dict | None] = {}
+
+    @staticmethod
+    def _unless_gone(read):
+        try:
+            return read()
+        except PDApiError as e:
+            if e.status_code != 404:
+                raise
+            return None
+
+    def members(self, team_id) -> dict | None:
+        """user ID -> team role."""
+        if team_id not in self._members:
+            self._members[team_id] = self._unless_gone(lambda: {
+                (m.get("user") or {}).get("id"): m.get("role") or ""
+                for m in paginate(f"teams/{team_id}/members", self.token,
+                                  items_key="members")})
+        return self._members[team_id]
+
+    def _object(self, resource, key, oid) -> dict | None:
+        if (key, oid) not in self._objects:
+            self._objects[key, oid] = self._unless_gone(
+                lambda: request(f"{resource}/{oid}", self.token).get(key) or {})
+        return self._objects[key, oid]
+
+    def user(self, user_id) -> dict | None:
+        return self._object("users", "user", user_id)
+
+    def account_role(self, user_id) -> str | None:
+        user = self.user(user_id)
+        return None if user is None else user.get("role") or ""
+
+    def resource_teams(self, kind, rid) -> list[str] | None:
+        resource = "escalation_policies" if kind == "escalation_policy" else "schedules"
+        found = self._object(resource, kind, rid)
+        return None if found is None else sorted(ref_ids(found.get("teams")))
+
+
+def judge(item, live: LiveState) -> tuple[str, str]:
+    """An item against live state: (DONE | TODO | REFUSED, what is there now). REFUSED means
+    the plan no longer describes PagerDuty, so its change isn't the one that was reviewed."""
+    op = item["op"]
+    if op in ("add_member", "set_team_role", "remove_member"):
+        members = live.members(item["team_id"])
+        role = (members or {}).get(item["user_id"])
+        if op == "remove_member":
+            return (TODO, f"now {role}") if role is not None else (DONE, "not on the team")
+        if members is None:
+            return REFUSED, f"team {item['team_id']} no longer exists"
+        if role == item["role"]:
+            return DONE, f"already {role}"
+        if op == "add_member":
+            return (TODO, "not on the team") if role is None else (
+                REFUSED, f"already on the team, as {role}")
+        return (TODO, f"now {role}") if role is not None else (
+            REFUSED, "no longer on the team; this would add them again")
+    if op == "set_account_role":
+        role = live.account_role(item["user_id"])
+        if role is None:
+            return REFUSED, "the user no longer exists"
+        if role == item["role"]:
+            return DONE, f"already {role}"
+        return (REFUSED, "is the account owner") if role == "owner" else (TODO, f"now {role}")
+    teams = live.resource_teams(item["kind"], item["id"])
+    now = f"now on {', '.join(teams) if teams else 'no team'}"
+    if op == "remove_resource_team":
+        return (TODO, now) if item["team_id"] in (teams or []) else (DONE, "not on the team")
+    if teams is None:
+        return REFUSED, f"the {item['kind']} no longer exists"
+    source = item.get("from_team")
+    if item["to_team"] in teams:
+        return (TODO, now) if source in teams else (DONE, now)
+    return (REFUSED, now) if source and source not in teams else (TODO, now)
+
+
+def subject(item) -> tuple:
+    """What an item changes. A removal is held back when an addition for the same subject
+    didn't happen, or a user or resource could end up on neither team."""
+    return ("user", item["user_id"]) if "user_id" in item else (item["kind"], item["id"])
+
+
+ADDITIONS = ("add_member", "set_team_role", "move_resource")
+REMOVALS = ("remove_member", "remove_resource_team")
+
+
 def affected_teams(items) -> set:
     out: set = set()
     for i in items:
@@ -499,34 +602,45 @@ def apply_main(args) -> int:
     log.info("Plan %s (sha256 %s): %d items.", args.plan_file, plan_hash(plan)[:12], len(items))
     if not items:
         return EXIT_OK
-    if not confirm(f"Apply {len(items)} reorg changes?", assume_yes=args.yes,
-                   dry_run=args.dry_run):
+    live = LiveState(token)
+    judged = [(item, *judge(item, live)) for item in items]  # all reads before any write
+    pending = sum(1 for _item, verdict, _now in judged if verdict == TODO)
+    log.info("%d to change, %d already done, %d refused.", pending,
+             sum(1 for _item, verdict, _now in judged if verdict == DONE),
+             sum(1 for _item, verdict, _now in judged if verdict == REFUSED))
+    if pending and not confirm(f"Apply {pending} reorg changes?", assume_yes=args.yes,
+                               dry_run=args.dry_run):
         return EXIT_OK
     succeeded = failed = 0
-    add_failed_users: set[str] = set()
-    for item in items:
-        if args.dry_run:
-            print(f"[dry-run] {item['op']}: {item.get('detail', '')}", file=sys.stderr)
+    not_added: set[tuple] = set()  # subjects whose addition was refused or failed
+    for item, verdict, now in judged:
+        op, detail = item["op"], item.get("detail", "")
+        if verdict == DONE:
+            log.info("%s (%s): nothing to do (%s)", op, detail, now)
+            continue
+        if verdict == REFUSED:
+            log.error("%s (%s) refused: %s. PagerDuty has changed since the plan was made; "
+                      "make a new plan", op, detail, now)
+        elif op in REMOVALS and subject(item) in not_added:
+            log.error("skipping %s (%s): an earlier add or move of the same user or resource "
+                      "didn't happen; re-run after fixing it", op, detail)
+        elif args.dry_run:
+            print(f"[dry-run] {op}: {detail} [{now}]", file=sys.stderr)
             succeeded += 1
             continue
-        if item["op"] == "remove_member" and item["user_id"] in add_failed_users:
-            # A failed add for this user (e.g. the destination half of a move) must not be
-            # followed by the removal, or the user would end up on neither team.
-            log.error("skipping remove_member (%s): an earlier add/role change for this user "
-                      "failed; re-run after fixing it", item.get("detail", ""))
-            failed += 1
-            continue
-        try:
-            apply_item(token, item)
-            log.info("%s: %s", item["op"], item.get("detail", ""))
-            succeeded += 1
-        except PDApiError as e:
-            if e.is_auth_error:
-                raise
-            log.error("%s failed (%s): %s", item["op"], item.get("detail", ""), e)
-            if item["op"] in ("add_member", "set_team_role"):
-                add_failed_users.add(item["user_id"])
-            failed += 1
+        else:
+            try:
+                apply_item(token, item, live)
+                log.info("%s: %s", op, detail)
+                succeeded += 1
+                continue
+            except PDApiError as e:
+                if e.is_auth_error:
+                    raise
+                log.error("%s failed (%s): %s", op, detail, e)
+        failed += 1
+        if op in ADDITIONS:
+            not_added.add(subject(item))
     code = finish_bulk(succeeded, failed, dry_run=args.dry_run, label="changes")
     if args.sn_plan_out and not args.dry_run:
         from ..servicenow import connect, load_field_map
