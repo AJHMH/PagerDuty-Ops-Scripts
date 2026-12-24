@@ -6,6 +6,9 @@ first. Inside that slot an apply first runs a fresh dry run and goes ahead only 
 the reviewed one (ADR 0011), so nothing else can write in between.
 
 Every Run has a timeout and can be cancelled; either way it is recorded as Stopped.
+
+What a command did is recorded even if the database is away when it ends: the result is kept
+and stored again until it is saved. docs/state-machines.md has the states and transitions.
 """
 
 from __future__ import annotations
@@ -13,8 +16,10 @@ from __future__ import annotations
 import logging
 import shutil
 import threading
+import time
 import uuid
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -25,7 +30,7 @@ from .overrides import CapOverride, check_reviewed
 from .phase import require_apply
 from .review import MODE_FLAGS, input_hash, output_hash
 from .runner import OUTCOMES, Result, kill_leftover, run_command
-from .store import RUNNING, RunFile, RunRecord, RunStore, utc_now
+from .store import APPLY, RUNNING, RunFile, RunRecord, RunStore, is_transient, utc_now
 
 # An apply whose fresh dry run no longer matched the review: nothing was applied (#74).
 CHANGED = "changed"
@@ -34,6 +39,7 @@ FINAL_OUTCOMES = frozenset(OUTCOMES.values()) | {CHANGED}
 
 IDLE_POLL_SECONDS = 1.0  # the writer also re-reads the queue this often
 MAX_BACKOFF_SECONDS = 30.0  # longest wait between retries after a database error
+SHUTDOWN_ATTEMPTS = 3  # tries left to record a result once the service is stopping
 
 log = logging.getLogger(__name__)
 
@@ -42,13 +48,29 @@ class InputChanged(Exception):
     pass
 
 
+class Unrecorded(Exception):
+    """The service is stopping and the database still can't take a Run's result. The Run stays
+    "running" in the store, so the next start records it as Stopped."""
+
+
+class Cancel(threading.Event):
+    """Set to stop a Run. `by` is who cancelled it; None when the service is stopping."""
+
+    by: str | None = None
+
+
+def backoff(failures: int) -> float:
+    """Seconds to wait after this many database errors in a row."""
+    return min(MAX_BACKOFF_SECONDS, 0.5 * 2 ** (failures - 1))
+
+
 class Executor:
     def __init__(self, store: RunStore, settings, catalog, clock=None):
         self.clock = clock or utc_now  # judges Approval expiry in the writing slot
         self.store = store
         self.settings = settings
         self.catalog = catalog
-        self._cancels: dict[str, threading.Event] = {}
+        self._cancels: dict[str, Cancel] = {}
         self._lock = threading.Lock()
         self._wake = threading.Condition()
         self._stopping = threading.Event()
@@ -62,6 +84,9 @@ class Executor:
         of its processes running, then resume the queue."""
         for pid in self.store.stop_interrupted():
             kill_leftover(pid)
+        released = self.store.release_missing_applies()
+        if released:
+            log.warning("Freed %d dry run(s) claimed by an apply that was never stored", released)
         self._writer = threading.Thread(target=self._write_loop, name="pd-ops-writer",
                                         daemon=True)
         self._writer.start()
@@ -100,6 +125,7 @@ class Executor:
         with self._lock:
             event = self._cancels.get(run_id)
         if event is not None:
+            event.by = email
             event.set()
         return True
 
@@ -118,15 +144,17 @@ class Executor:
             self._threads.add(thread)
         thread.start()
 
-    def _cancel_event(self, run_id: str, event: threading.Event | None = None
-                      ) -> threading.Event:
+    def _cancel_event(self, run_id: str, event: Cancel | None = None) -> Cancel:
         """Register the Run's cancel signal (an apply's fresh dry run shares the apply's).
         A cancel recorded before it was registered still counts."""
-        event = event or threading.Event()
+        event = event or Cancel()
         with self._lock:
             self._cancels[run_id] = event
         run = self.store.record(run_id)
-        if self._stopping.is_set() or (run is not None and run.cancelled_by):
+        if run is not None and run.cancelled_by:
+            event.by = run.cancelled_by
+            event.set()
+        if self._stopping.is_set():
             event.set()
         return event
 
@@ -135,44 +163,114 @@ class Executor:
             self._cancels.pop(run_id, None)
 
     def _run_unqueued(self, run_id: str) -> None:
-        cancel = self._cancel_event(run_id)
         try:
-            self._execute(run_id, cancel)
+            self._execute(run_id, self._cancel_event(run_id))
+        except Unrecorded:
+            pass  # logged; the next start records it as Stopped
         except Exception as e:  # noqa: BLE001 - record it; the Run must not stay "running"
-            self.store.finish(run_id, outcome="failed",
-                              note=f"The service couldn't run this command: {e}")
+            self._record_failure(run_id, f"The service couldn't run this command: {e}")
         finally:
             self._forget(run_id)
 
-    def _execute(self, run_id: str, cancel: threading.Event) -> Result:
-        """Run one stored Run's command in its directory and record how it ended."""
+    def _execute(self, run_id: str, cancel: Cancel) -> Result:
+        """Run one stored Run's command in its directory and record how it ended. Any
+        exception but Unrecorded means the command never ran."""
         run = self.store.record(run_id)
         entry = self.catalog[run.command]
         run_dir = self.settings.run_root / run_id
         inputs = self.store.files(run_id, "input")
+
+        def on_start(pid: int) -> None:
+            try:
+                self.store.update(run_id, pid=pid)
+            except Exception:  # noqa: BLE001 - it may be writing already, so let it go on
+                log.warning("Couldn't store the process ID of Run %s", run_id, exc_info=True)
+
         result = run_command(entry, list(run.argv), cwd=run_dir,
                              extra_env=self.settings.extra_env,
                              secret_env=self.settings.secret_env,
                              timeout=run.timeout_seconds, cancel=cancel,
-                             on_start=lambda pid: self.store.update(run_id, pid=pid),
+                             on_start=on_start,
                              on_log=lambda text: self.store.update_log(run_id, text))
-        outputs = run_files.collect_outputs(run_dir, inputs)
-        values = dict(exit_code=result.exit_code, outcome=result.outcome,
-                      stdout=result.stdout, stderr=result.stderr,
-                      output_hash=output_hash(result.stdout, result.stderr,
-                                              [(f.path, f.sha256) for f in outputs]))
+        # From here on the command has run: whatever fails, its outcome is what gets recorded.
+        ended: dict = {"exit_code": result.exit_code, "outcome": result.outcome}
         if result.outcome == "stopped":
-            values["note"] = self._stop_note(run_id, result)
-        self.store.finish(run_id, outputs, **values)
+            ended["cancelled_by"] = cancel.by if result.stop_reason == "cancelled" else None
+            ended["note"] = self._stop_note(ended["cancelled_by"], result)
+        output = {"stdout": result.stdout, "stderr": result.stderr}
+        try:
+            outputs = run_files.collect_outputs(run_dir, inputs)
+        except Exception as e:  # noqa: BLE001 - e.g. a file still open in another process
+            log.exception("Couldn't read the output files of Run %s", run_id)
+            result = self._incomplete(run, result, ended, f"its output files couldn't be read: {e}")
+            outputs = []
+        else:
+            output["output_hash"] = output_hash(result.stdout, result.stderr,
+                                                [(f.path, f.sha256) for f in outputs])
+        try:
+            self._finish(run_id, outputs, **ended, **output)
+        except Unrecorded:
+            raise
+        except Exception as e:  # noqa: BLE001 - the database refuses the output itself
+            log.exception("Couldn't store the output of Run %s", run_id)
+            result = self._incomplete(run, result, ended,
+                                      f"its output couldn't be stored: {type(e).__name__}")
+            self._finish(run_id, **ended)
         return result
 
-    def _stop_note(self, run_id: str, result: Result) -> str:
-        cancelled_by = self.store.record(run_id).cancelled_by
+    @staticmethod
+    def _incomplete(run: RunRecord, result: Result, ended: dict, problem: str) -> Result:
+        """The command ended, but not all of its output is kept: never a success (stdout is
+        data). Changes `ended` to say so, and returns the result with that outcome."""
+        if result.outcome == "succeeded":
+            result = replace(result, outcome="failed")
+        exit_text = "" if result.exit_code is None else f" (exit {result.exit_code})"
+        note = f"The command ended{exit_text}, but {problem}."
+        if run.kind == APPLY:
+            note += " Its changes may be in place: run a new dry run to see what remains."
+        ended["outcome"] = result.outcome
+        ended["note"] = " ".join(filter(None, [ended.get("note"), note]))
+        return result
+
+    def _stop_note(self, cancelled_by: str | None, result: Result) -> str:
         if cancelled_by:
             return f"Stopped: cancelled by {cancelled_by}."
         if self._stopping.is_set():
             return "Stopped: the service was shutting down."
         return f"Stopped: {result.stop_reason or 'cancelled'}."
+
+    def _finish(self, run_id: str, files: Iterable[RunFile] = (), **values) -> None:
+        """Record how a Run ended. While the database is away, keep trying (an apply keeps the
+        writing slot meanwhile): what a command did must not be lost or misreported. Raises
+        Unrecorded once the service is stopping and it still can't."""
+        failures, last_tries = 0, SHUTDOWN_ATTEMPTS
+        while True:
+            try:
+                # Fresh copies: a failed attempt leaves its records tied to a dead session.
+                self.store.finish(run_id, [RunFile(role=f.role, path=f.path, size=f.size,
+                                                   sha256=f.sha256) for f in files], **values)
+                return
+            except Exception as e:  # noqa: BLE001 - only outages are retried
+                if not is_transient(e):
+                    raise
+                failures += 1
+                delay = backoff(failures)
+                log.warning("Couldn't record how Run %s ended (attempt %d); trying again",
+                            run_id, failures, exc_info=True)
+                if self._stopping.wait(delay):
+                    last_tries -= 1
+                    if not last_tries:
+                        log.error("Run %s ended (%s) but couldn't be recorded before the "
+                                  "service stopped", run_id, values.get("outcome"))
+                        raise Unrecorded(run_id) from e
+                    time.sleep(0.2)
+
+    def _record_failure(self, run_id: str, note: str, *, release: bool = False) -> None:
+        """Record a Run whose command never ran."""
+        try:
+            self._finish(run_id, outcome="failed", note=note, release=release)
+        except Unrecorded:
+            pass  # logged; the next start records it as Stopped
 
     # ---------- the one writing slot ----------
 
@@ -186,7 +284,7 @@ class Executor:
                 failures = 0
             except Exception:  # noqa: BLE001 - the one writer must keep going
                 failures += 1
-                delay = min(MAX_BACKOFF_SECONDS, 0.5 * 2 ** (failures - 1))
+                delay = backoff(failures)
                 log.exception("Writer: couldn't read the queue; retrying in %gs", delay)
                 with self._wake:
                     if not self._stopping.is_set():
@@ -211,11 +309,12 @@ class Executor:
             return
         try:
             self._apply(run_id, cancel)
-        except Exception as e:  # noqa: BLE001 - record it, free the dry run, carry on
-            self.store.finish(run_id, outcome="failed",
-                              note=f"The service couldn't run this apply: {e}. Nothing "
-                                   "more will run for it; the dry run can be applied again.")
-            self._release(run_id)
+        except Unrecorded:
+            pass  # logged; the next start records it as Stopped
+        except Exception as e:  # noqa: BLE001 - it never ran: say so, free the dry run
+            self._record_failure(run_id, f"The service couldn't run this apply: {e}. Nothing "
+                                         "was applied; the dry run can be applied again.",
+                                 release=True)
         finally:
             self._forget(run_id)
 
@@ -224,12 +323,7 @@ class Executor:
             if not self._stopping.is_set():
                 self._wake.wait(IDLE_POLL_SECONDS)
 
-    def _release(self, apply_id: str) -> None:
-        run = self.store.record(apply_id)
-        if run is not None and run.applied_from:
-            self.store.release_apply(run.applied_from, apply_id)
-
-    def _apply(self, apply_id: str, cancel: threading.Event) -> None:
+    def _apply(self, apply_id: str, cancel: Cancel) -> None:
         """Inside the slot: a fresh dry run, then the apply only if it matches the review."""
         from .gate import gate_apply  # gate imports the engine's commands lazily
 
@@ -259,29 +353,33 @@ class Executor:
             self._not_applied(apply_id, CHANGED, f"{e} Nothing was applied; run a new dry "
                                                     "run.")
             return
-        self.store.save(new_run(fresh_id, entry.name, dry_argv, "dry-run",
-                                Requester.of(apply), fresh_inputs,
-                                at=self.clock(), timeout_seconds=apply.timeout_seconds,
-                                override=CapOverride.of(apply)), fresh_inputs)
-        self.store.update(apply_id, fresh_dry_run_id=fresh_id)
-        self._cancel_event(fresh_id, cancel)  # cancelling the check cancels the apply
         try:
+            self.store.save(new_run(fresh_id, entry.name, dry_argv, "dry-run",
+                                    Requester.of(apply), fresh_inputs,
+                                    at=self.clock(), timeout_seconds=apply.timeout_seconds,
+                                    override=CapOverride.of(apply)), fresh_inputs)
+            self.store.update(apply_id, fresh_dry_run_id=fresh_id)
+            self._cancel_event(fresh_id, cancel)  # cancelling the check cancels the apply
             fresh = self._execute(fresh_id, cancel)
+        except Unrecorded:
+            raise
+        except Exception as e:  # noqa: BLE001 - neither Run may stay "running"
+            self._record_failure(fresh_id, f"The service couldn't run this command: {e}")
+            raise
         finally:
             self._forget(fresh_id)
         fresh_record = self.store.record(fresh_id)
 
         if fresh.outcome == "stopped" or cancel.is_set():
-            cancelled_by = self.store.record(apply_id).cancelled_by or fresh_record.cancelled_by
-            if cancelled_by is None and self._stopping.is_set():
+            if cancel.by is None and self._stopping.is_set():
                 self.store.requeue(apply_id)  # nothing was written: it resumes after restart
                 return
-            if cancelled_by:
-                self.store.update(apply_id, cancelled_by=cancelled_by)
-                reason = f"cancelled by {cancelled_by}"
+            if cancel.by:
+                reason = f"cancelled by {cancel.by}"
             else:
                 reason = f"its fresh dry run was stopped ({fresh.stop_reason})"
-            self._not_applied(apply_id, "stopped", f"Stopped: {reason}. Nothing was applied.")
+            self._not_applied(apply_id, "stopped", f"Stopped: {reason}. Nothing was applied.",
+                              cancelled_by=cancel.by)
         elif fresh.outcome != "succeeded":
             self._not_applied(apply_id, "failed", "The fresh dry run before the apply didn't "
                                                   "succeed, so nothing was applied. See it "
@@ -310,10 +408,11 @@ class Executor:
             return False
         return True
 
-    def _not_applied(self, apply_id: str, outcome: str, note: str) -> None:
-        self.store.finish(apply_id, outcome=outcome, note=note)
-        if outcome != "stopped":  # a Stopped apply offers a fresh dry run instead
-            self._release(apply_id)
+    def _not_applied(self, apply_id: str, outcome: str, note: str, **values) -> None:
+        """Finish an apply that wrote nothing and, in the same step, free its dry run to be
+        applied again (a Stopped apply offers a fresh dry run instead)."""
+        self._finish(apply_id, outcome=outcome, note=note, release=outcome != "stopped",
+                     **values)
 
 
 @dataclass(frozen=True)

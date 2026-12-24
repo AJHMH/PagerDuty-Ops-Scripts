@@ -5,7 +5,7 @@ from __future__ import annotations
 import functools
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime, timezone
 from typing import cast
 
@@ -18,6 +18,7 @@ from sqlalchemy import (
     Integer,
     Unicode,
     UnicodeText,
+    and_,
     create_engine,
     delete,
     event,
@@ -28,7 +29,8 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.engine import CursorResult, Result
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, load_only, mapped_column
 
 from .approvals import APPROVAL_LIFETIME, APPROVED, AWAITING, WITHDRAWN, Approval
@@ -55,6 +57,19 @@ def is_deadlock(error: DBAPIError) -> bool:
     orig = getattr(error, "orig", None)
     args: tuple = getattr(orig, "args", ())
     return (bool(args) and str(args[0]) == "40001") or "(1205)" in str(orig)
+
+
+def is_transient(error: BaseException) -> bool:
+    """The database couldn't be reached, was busy or rolled the transaction back, so the same
+    work may succeed later; false when it refused the work itself (e.g. a value that doesn't
+    fit)."""
+    if isinstance(error, PoolTimeout):
+        return True
+    if not isinstance(error, DBAPIError):
+        return False
+    args: tuple = getattr(error.orig, "args", ())
+    return (isinstance(error, (OperationalError, InterfaceError)) or error.connection_invalidated
+            or is_deadlock(error) or (bool(args) and str(args[0]).startswith("08")))
 
 
 def rowcount(result: Result) -> int:
@@ -315,7 +330,8 @@ SUMMARY_COLUMNS = (
     RunRecord.id, RunRecord.command, RunRecord.argv, RunRecord.kind, RunRecord.status,
     RunRecord.outcome, RunRecord.requested_by, RunRecord.requester_name,
     RunRecord.requester_role, RunRecord.queued_at, RunRecord.started_at,
-    RunRecord.finished_at, RunRecord.applied_from, RunRecord.cap_override_reason,
+    RunRecord.finished_at, RunRecord.applied_from, RunRecord.applied_run_id,
+    RunRecord.cap_override_reason,
     RunRecord.cap_override_by, RunRecord.cap_overrides,
     RunRecord.approval_status, RunRecord.approval_reasons, RunRecord.approval_requested_at,
     RunRecord.approval_expires_at, RunRecord.approval_decided_by,
@@ -331,8 +347,11 @@ def cap_override(run: RunRecord) -> dict | None:
 
 
 def approval_view(run: RunRecord, now: datetime) -> dict | None:
+    """An Approval counts as used on the apply that carries it, and on the dry run while an
+    apply made from it holds its claim."""
     approval = Approval.of(run)
-    return approval.as_dict(now, _iso, carried=run.kind == APPLY) if approval else None
+    carried = run.kind == APPLY or run.applied_run_id is not None
+    return approval.as_dict(now, _iso, carried=carried) if approval else None
 
 
 def summary_dict(run: RunRecord, now: datetime | None = None) -> dict:
@@ -397,15 +416,18 @@ class RunStore:
         # only checks it, so its own account needs no rights to change the schema.
         check_schema(self.engine)
 
-    def save(self, run: RunRecord, files: Sequence[RunFile] = ()) -> dict:
-        run_id = run.id
+    def save(self, run: RunRecord, files: Iterable[RunFile] = ()) -> None:
         with Session(self.engine) as session, session.begin():
-            session.add(run)
-            session.flush()
-            for f in files:
-                f.run_id = run_id
-                session.add(f)
-        return self.get(run_id)
+            self._add(session, run, files)
+
+    @staticmethod
+    def _add(session: Session, run: RunRecord, files: Iterable[RunFile]) -> None:
+        run_id = run.id
+        session.add(run)
+        session.flush()
+        for f in files:
+            f.run_id = run_id
+            session.add(f)
 
     @retries_deadlocks
     def get(self, run_id: str) -> dict | None:
@@ -420,22 +442,32 @@ class RunStore:
     def mark_reviewed(self, run_id: str, email: str) -> None:
         self.update(run_id, reviewed_by=email, reviewed_at=self.clock())
 
-    def claim_apply(self, dry_run_id: str, apply_id: str) -> bool:
-        """Atomically reserve a dry run for one apply; False if it is already taken."""
+    def queue_apply(self, apply: RunRecord, files: Iterable[RunFile] = ()) -> bool:
+        """Queue an apply and claim its dry run for it, in one transaction, so a claim never
+        names an apply that isn't stored. False (nothing stored) if the dry run is already
+        claimed or gone."""
         with Session(self.engine) as session, session.begin():
             result = session.execute(
                 update(RunRecord)
-                .where(RunRecord.id == dry_run_id, RunRecord.applied_run_id.is_(None))
-                .values(applied_run_id=apply_id))
-            return rowcount(result) == 1
+                .where(RunRecord.id == apply.applied_from, RunRecord.applied_run_id.is_(None))
+                .values(applied_run_id=apply.id))
+            if rowcount(result) != 1:
+                return False
+            self._add(session, apply, files)
+            return True
 
-    def release_apply(self, dry_run_id: str, apply_id: str) -> None:
-        """Undo a claim when the apply was refused before it ran."""
+    def release_missing_applies(self) -> int:
+        """Free dry runs claimed by an apply that was never stored (an older version claimed
+        and stored in two steps). The purge deletes a dry run with its applies, so a claim
+        never outlives an apply that did exist."""
+        stored = select(RunRecord.id)
         with Session(self.engine) as session, session.begin():
-            session.execute(update(RunRecord)
-                            .where(RunRecord.id == dry_run_id,
-                                   RunRecord.applied_run_id == apply_id)
-                            .values(applied_run_id=None))
+            return rowcount(session.execute(
+                update(RunRecord)
+                .where(RunRecord.applied_run_id.is_not(None),
+                       RunRecord.applied_run_id.not_in(stored))
+                .values(applied_run_id=None)
+                .execution_options(synchronize_session=False)))
 
     @retries_deadlocks
     def record(self, run_id: str) -> RunRecord | None:
@@ -470,18 +502,30 @@ class RunStore:
                             .where(RunRecord.id == run_id, RunRecord.status == RUNNING)
                             .values(stderr=text))
 
-    def finish(self, run_id: str, files: list[RunFile] | None = None, **values) -> bool:
+    def finish(self, run_id: str, files: Iterable[RunFile] = (), *, release: bool = False,
+               **values) -> bool:
         """Record how a running Run ended, with the output files it wrote. False (and
-        nothing recorded) if it had already finished."""
+        nothing recorded) if it had already finished. `release` also frees the dry run an
+        apply was made from, when nothing of it ran. A cancel that came too late to stop the
+        Run isn't kept: only a Stopped Run was cancelled."""
+        if values.get("outcome") != "stopped":
+            values["cancelled_by"] = None
         with Session(self.engine) as session, session.begin():
             result = session.execute(
                 update(RunRecord).where(RunRecord.id == run_id, RunRecord.status == RUNNING)
                 .values(status=FINISHED, finished_at=self.clock(), **values))
             if rowcount(result) != 1:
                 return False
-            for f in files or []:
+            for f in files:
                 f.run_id = run_id
                 session.add(f)
+            if release:
+                dry_run_id = session.scalar(select(RunRecord.applied_from)
+                                            .where(RunRecord.id == run_id))
+                session.execute(update(RunRecord)
+                                .where(RunRecord.id == dry_run_id,
+                                       RunRecord.applied_run_id == run_id)
+                                .values(applied_run_id=None))
             self._write_ledger(session, [run_id])
             return True
 
@@ -598,6 +642,24 @@ class RunStore:
             now = self.clock()
             return {"runs": [summary_dict(r, now) for r in runs], "total": total, "page": page,
                     "per_page": per_page}
+
+    def request_approval(self, run_id: str, reasons: Sequence[str]) -> bool:
+        """Ask for an Approval of a reviewed dry run, atomically: only if nobody has asked
+        yet, or the last request or Approval has expired. False otherwise, so a second request
+        can't overwrite an open one or an Approver's decision."""
+        now = self.clock()
+        request = Approval(AWAITING, tuple(reasons), now, now + APPROVAL_LIFETIME)
+        with Session(self.engine) as session, session.begin():
+            result = session.execute(
+                update(RunRecord)
+                .where(RunRecord.id == run_id, RunRecord.kind == "dry-run",
+                       RunRecord.reviewed_by.is_not(None), RunRecord.applied_run_id.is_(None),
+                       or_(RunRecord.approval_status.is_(None),
+                           and_(RunRecord.approval_status.in_((AWAITING, APPROVED)),
+                                RunRecord.approval_expires_at <= now.astimezone(timezone.utc))))
+                # A new request expires, and is announced, afresh.
+                .values(**request.columns(), approval_expiry_announced_at=None))
+            return rowcount(result) == 1
 
     def decide_approval(self, run_id: str, decision: str, by: str, comment: str) -> bool:
         """Record an Approver's decision, atomically: only while the dry run's request is
