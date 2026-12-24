@@ -2,7 +2,7 @@
 
 Most of this toolkit's state machines are implicit: no class names them, and the states are combinations of columns, files, plan items or live PagerDuty fields. This file lists them all, with their states, the rules that must always hold (invariants) and every transition the code makes.
 
-**Keep it current.** A change that adds a state, a transition or a status column updates its table here, and adds a test for any new rule. `tests/ui/test_state_transitions.py`, `tests/unit/test_state_transitions.py` and `ui/tests/runState.test.mjs` hold the regression tests.
+**Keep it current.** A change that adds a state, a transition or a status column updates its table here, and adds a test for any new rule. `tests/ui/test_run_transitions.py`, `tests/unit/test_state_transitions.py` and `ui/tests/runState.test.mjs` hold the regression tests.
 
 Terms such as Run, Apply and Approval are defined in [CONTEXT.md](../CONTEXT.md). In the tables, "atomic" means one conditional `UPDATE`, or one transaction, so of two racing callers only one succeeds.
 
