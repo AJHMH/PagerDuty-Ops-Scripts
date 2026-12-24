@@ -2,23 +2,15 @@
 end-to-end runs of representative commands with mocked HTTP."""
 
 import importlib
+import pkgutil
 
 import pytest
 import responses
 
+from pagerduty_ops import commands
 from pagerduty_ops.api import PD_API_BASE
 
-COMMAND_MODULES = [
-    "alert_grouping", "apply_tags", "audit_export", "bulk_extensions", "bulk_maintenance_window",
-    "business_services", "cmdb_enrichment", "custom_fields", "event_orchestration",
-    "event_rules_migrate", "export_change_events", "export_ids", "export_log_entries",
-    "incident_workflows", "list_escalation_policies", "list_incidents", "list_schedules",
-    "list_services", "list_status_pages", "list_teams", "list_users", "list_webhooks",
-    "patch_role", "remove_team_members", "rename_resources", "reorg", "schedule_overrides",
-    "scim_user_audit", "scim_user_sync", "security_config", "service_deps", "service_field_values",
-    "service_urgency", "sn_sync", "standards_report", "subscriptions", "team_members", "templates",
-    "update_team_roles", "v3_schedules", "validate",
-]
+COMMAND_MODULES = sorted(m.name for m in pkgutil.iter_modules(commands.__path__))
 
 
 # ---------- --help smoke for every command ----------

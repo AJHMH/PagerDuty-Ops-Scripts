@@ -114,14 +114,14 @@ def test_load_csv_rows_partial_row_missing_required_value_exits_2(tmp_path, caps
 def test_load_csv_rows_missing_column_exits_2(tmp_path, capsys):
     path = _write_csv(tmp_path, "service_id\nP1\n")
     with pytest.raises(SystemExit) as exc:
-        load_csv_rows(path, {"service_id", "start_time"})
+        load_csv_rows(path, {"service_id", "start_time"}, require_values=())
     assert exc.value.code == 2
     assert "missing required columns" in capsys.readouterr().err
 
 
 def test_load_csv_rows_unreadable_file_exits_2(tmp_path):
     with pytest.raises(SystemExit):
-        load_csv_rows(str(tmp_path / "nope.csv"), {"x"})
+        load_csv_rows(str(tmp_path / "nope.csv"), {"x"}, require_values=())
 
 
 # ---------- ISO 8601 validation ----------

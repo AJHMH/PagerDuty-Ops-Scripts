@@ -135,6 +135,9 @@ def test_an_apply_that_times_out_is_stopped(client, settings):
     stopped = wait(client, apply(client, dry["id"])["id"])
     assert (stopped["outcome"], stopped["exit_code"]) == ("stopped", None)
     assert "no result after" in stopped["message"]
+    # It may have been partly applied, so its dry run is never freed to be applied again.
+    assert get(client, dry["id"])["applied_run_id"] == stopped["id"]
+    assert client.post(f"/api/runs/{dry['id']}/apply", headers=OPERATOR).status_code == 409
 
 
 # ---------- cancellation ----------

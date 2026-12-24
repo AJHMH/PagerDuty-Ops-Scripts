@@ -29,17 +29,11 @@ Setuptools entry points are defined in `pagerduty_ops/console_scripts.py`; each 
 
 ### `risk.py` — risk declarations
 
-Every command module declares its risk next to its parser (ADR 0010): `RISK` for `build_parser()`, or `EXPORT_RISK`/`APPLY_RISK` for two-parser commands, as one `Risk` or a mapping of subcommand to `Risk`. A declaration says whether the command writes, how a dry run is chosen (`--dry-run` or diff-first `--apply`), what makes it an Irreversible operation, and which flags are write caps:
-- Always irreversible: Event Rules conversion.
-- A flag: `--prune`.
-- What the applied Plan contains: SCIM `delete_user` items, or ServiceNow items that clear a value. This is judged from the items, never from the Plan's recorded `options`, which are not hashed and could be edited. `pd-reorg` applies are never irreversible (ADR 0010).
-- A ServiceNow production instance.
-
-`assess(module, argv)` turns a declaration and a concrete argv into a verdict for one Run. It fails closed, treating the Run as irreversible when the Plan file or the ServiceNow instance configuration can't be read. The unit suite fails if a command lacks a declaration, or names a subcommand or flag its parser doesn't have.
+Every command module declares its risk next to its parser (ADR 0010), and `assess(module, argv)` turns the declaration and a concrete argv into a verdict for one Run. It fails closed. Its docstrings are the reference.
 
 ### `bulkops.py` — bulk-operation building blocks
 
-Idempotent affix renaming (skips names already carrying the affix), validated CSV loading (missing-column → exit 2, per-row `_line` for error messages), and strict ISO 8601 parsing (timezone required).
+Idempotent renames, CSV loading that never drops a row, and strict ISO 8601 parsing.
 
 ### Error-handling policy
 
@@ -61,7 +55,7 @@ Idempotent affix renaming (skips names already carrying the affix), validated CS
 
 ## Testing strategy
 
-- **Unit (`tests/unit`)**: HTTP mocked with `responses` at the transport layer. Covers retry behavior (manual 429 path; adapter Retry asserted by configuration since `responses` bypasses urllib3), pagination (multi-page, items-key override, 10k cap), error redaction, exit codes (partial failure → 1, dry-run → 0 with zero writes), CSV/ISO validation, parser smoke for all 23 command parsers, and subprocess `--help` for all 24 legacy shims.
+- **Unit (`tests/unit`)**: HTTP mocked with `responses` at the transport layer. Covers retry behavior (manual 429 path; adapter Retry asserted by configuration since `responses` bypasses urllib3), pagination (multi-page, items-key override, 10k cap), error redaction, exit codes (partial failure → 1, dry-run → 0 with zero writes), CSV/ISO validation and subprocess `--help` for every legacy shim. `test_contracts.py` holds the repository's rules as checks over every command. An autouse fixture in `tests/conftest.py` fails any test in which a dry run sends a write.
 - **Integration (`tests/integration`)**: opt-in via `PD_TEST_TOKEN` (read-only sandbox token), read-only endpoints only.
 
 ## Versioning

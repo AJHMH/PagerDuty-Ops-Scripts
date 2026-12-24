@@ -23,6 +23,7 @@ from ..api import PDApiError, paginate, request
 from ..bulkops import drop_repeats, load_csv_rows, parse_iso8601
 from ..cli import EXIT_OK, EXIT_USAGE, confirm, finish_bulk, init, standard_parser
 from ..log import get_logger
+from ..pdstate import V3_EARLY_ACCESS_HEADERS
 from ..risk import writes_with_dry_run
 
 log = get_logger("schedule_overrides")
@@ -140,7 +141,8 @@ def existing_overrides(token, schedule_id, since, until, v3) -> list[dict]:
     """
     params = {"since": _iso(since), "until": _iso(until), "overflow": "true"}
     if v3:
-        body = request(f"v3/schedules/{schedule_id}/overrides", token, params=params)
+        body = request(f"v3/schedules/{schedule_id}/overrides", token, params=params,
+                       extra_headers=V3_EARLY_ACCESS_HEADERS)
         return [{"id": o.get("id"), "user_id": (o.get("overriding_member") or {}).get("user_id"),
                  "overridden_user_id": (o.get("overridden_member") or {}).get("user_id"),
                  "rotation_id": o.get("rotation_id") or "",
@@ -224,6 +226,7 @@ def main(argv=None) -> int:
         return EXIT_OK
 
     prefix = "v3/schedules" if args.v3 else "schedules"
+    headers = V3_EARLY_ACCESS_HEADERS if args.v3 else None
     succeeded = failed = 0
     for sid, srows in sorted(creates.items()):
         if args.dry_run:
@@ -234,7 +237,7 @@ def main(argv=None) -> int:
             continue
         try:
             result = request(f"{prefix}/{sid}/overrides", token, method="POST",
-                             data=_create_body(srows, args.v3))
+                             data=_create_body(srows, args.v3), extra_headers=headers)
         except PDApiError as e:
             if e.is_auth_error:
                 raise
@@ -253,7 +256,8 @@ def main(argv=None) -> int:
             succeeded += 1
             continue
         try:
-            request(f"{prefix}/{sid}/overrides/{oid}", token, method="DELETE")
+            request(f"{prefix}/{sid}/overrides/{oid}", token, method="DELETE",
+                    extra_headers=headers)
             succeeded += 1
         except PDApiError as e:
             if e.is_auth_error:

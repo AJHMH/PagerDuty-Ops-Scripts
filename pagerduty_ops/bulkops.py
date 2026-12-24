@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 import sys
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Collection, Hashable
 from datetime import datetime
 
 from .api import PDApiError, fetch_all, request
@@ -85,15 +85,17 @@ def apply_name_affix_update(
     return finish_bulk(updated, failed, dry_run=dry_run, label=resource)
 
 
-def load_csv_rows(path: str, required_columns: set[str], *, require_values=()) -> list[dict]:
+def load_csv_rows(path: str, required_columns: set[str], *,
+                  require_values: Collection[str]) -> list[dict]:
     """Load and validate a CSV. Adds '_line' for error reporting.
 
     Exits 2 if a required column is missing from the header, if any row has more cells
     than the header, or if any row that is not completely blank lacks a value in a column
     named in `require_values`; every such line is reported. Rows are never silently
     dropped, so a bulk run can't apply the valid rows and report success while ignoring a
-    malformed one. Completely blank rows (e.g. a trailing ",,," from a spreadsheet export)
-    are skipped.
+    malformed one. `require_values` has no default: a caller that reports incomplete rows
+    itself says so with `()`. Completely blank rows (e.g. a trailing ",,," from a spreadsheet
+    export) are skipped.
     """
     try:
         # utf-8-sig: Excel "CSV UTF-8" files and our own CSV exports start with a BOM.

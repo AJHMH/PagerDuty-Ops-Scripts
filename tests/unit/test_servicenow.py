@@ -65,9 +65,11 @@ def test_field_map_override_and_unknown_key(tmp_path):
     p.write_text(json.dumps({"group_team": "u_pd_team"}))
     fm = load_field_map(str(p))
     assert fm["group_team"] == "u_pd_team" and fm["group_service"] == F["group_service"]
-    p.write_text(json.dumps({"bogus": "x"}))
-    with pytest.raises(SystemExit):
-        load_field_map(str(p))
+    # An unknown key, and a column ServiceNow itself owns: a sync must never write `active`.
+    for bad in ({"bogus": "u_x"}, {"group_team": "active"}, {"user_pd_id": "manager"}):
+        p.write_text(json.dumps(bad))
+        with pytest.raises(SystemExit):
+            load_field_map(str(p))
 
 
 # ---------------- auth + client ----------------
@@ -102,7 +104,13 @@ def test_get_records_paginates_and_patch_validates_sys_id():
     client = ServiceNowClient(inst, build_auth(inst))
     assert [r["sys_id"] for r in client.get_records("sys_user", page_size=2)] == ["a", "b", "c"]
     with pytest.raises(SNApiError):
-        client.patch_record("sys_user", "not-a-sys-id", {"x": "y"})
+        client.patch_record("sys_user", "not-a-sys-id", {F["user_pd_id"]: "y"})
+    # Group membership and ServiceNow's own columns are never written, whatever a caller asks.
+    for table, values in (("sys_user_grmember", {F["user_pd_id"]: "y"}),
+                          ("sys_user", {F["user_pd_id"]: "y", "active": "false"})):
+        with pytest.raises(SNApiError, match="refusing to PATCH"):
+            client.patch_record(table, SYS["1"], values)
+    assert all(c.request.method == "GET" for c in responses.calls)
 
 
 @responses.activate

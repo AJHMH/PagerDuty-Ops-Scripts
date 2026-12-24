@@ -86,6 +86,8 @@ def test_v3_create_body(tmp_path):
     responses.get(f"{PD_API_BASE}/v3/schedules/PS3/overrides", json={"overrides": []})
     responses.post(f"{PD_API_BASE}/v3/schedules/PS3/overrides", status=201, json={})
     assert so.main([path, "--v3", "-y"]) == 0
+    v3_calls = [c for c in responses.calls if "/v3/" in c.request.url]
+    assert v3_calls and all(c.request.headers.get("X-EARLY-ACCESS") for c in v3_calls)
     body = json.loads(responses.calls[-1].request.body)["overrides"][0]
     assert body["overridden_member"] == {"type": "user_member", "user_id": "PU1"}
     assert body["overriding_member"] == {"type": "user_member", "user_id": "PU2"}
