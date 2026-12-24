@@ -16,7 +16,6 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import files as run_files
 from .approvals import (
-    APPROVAL_LIFETIME,
     APPROVED,
     AWAITING,
     FINAL,
@@ -283,9 +282,10 @@ def create_app(settings: Settings, *, identity: IdentityProvider | None = None,
 
     def start_now(run: RunRecord, inputs: list[RunFile]) -> dict:
         """Store a report or dry run and start it in the background (it never queues)."""
-        stored = store.save(run, inputs)
-        executor.submit(stored["id"])
-        return stored
+        run_id = run.id
+        store.save(run, inputs)
+        executor.submit(run_id)  # before anything else can fail: it is stored as running
+        return store.get(run_id)
 
     def own_dry_run(run_id: str, admin: Admin, role: Role, action: str) -> dict:
         if role < Role.OPERATOR:
@@ -346,9 +346,10 @@ def create_app(settings: Settings, *, identity: IdentityProvider | None = None,
         if entry is None:
             raise HTTPException(404, f"Unknown command {dry['command']!r}.")
         neutral = [a for a in dry["argv"] if a not in MODE_FLAGS]
+        already_applied = HTTPException(409, "This dry run has already been applied.")
+        if dry["applied_run_id"]:
+            raise already_applied
         apply_id = str(uuid.uuid4())
-        if not store.claim_apply(run_id, apply_id):  # atomic: at most one apply, even racing
-            raise HTTPException(409, "This dry run has already been applied.")
         try:
             _, apply_argv, verdict = gate_apply(entry, neutral, settings.run_root / run_id,
                                                 settings.secret_env.values())
@@ -371,13 +372,13 @@ def create_app(settings: Settings, *, identity: IdentityProvider | None = None,
             if verdict.irreversible and approval is not None:
                 for column, value in approval.columns().items():
                     setattr(record, column, value)
-            queued = store.save(record, inputs)
+            if not store.queue_apply(record, inputs):  # at most one apply, even racing
+                raise already_applied
         except BaseException:
-            store.release_apply(run_id, apply_id)
             shutil.rmtree(settings.run_root / apply_id, ignore_errors=True)
             raise
         executor.wake_writer()
-        return queued
+        return store.get(apply_id)
 
     # ---------- Approvals (#77) ----------
 
@@ -407,10 +408,9 @@ def create_app(settings: Settings, *, identity: IdentityProvider | None = None,
         if not verdict.irreversible:
             raise HTTPException(409, "Applying this doesn't need an Approval: the engine "
                                      "doesn't count it as an Irreversible operation.")
-        now = clock()
-        store.update(run_id, **Approval(AWAITING, tuple(verdict.reasons), now,
-                                        now + APPROVAL_LIFETIME).columns(),
-                     approval_expiry_announced_at=None)  # a new request expires afresh
+        if not store.request_approval(run_id, verdict.reasons):  # another request got there
+            raise HTTPException(409, "This dry run was asked about, decided or applied a moment "
+                                     "ago; reload the page to see it.")
         asked = store.get(run_id)
         notifier.approval_event(AWAITING, asked)  # in the background; never fails this
         return asked
@@ -556,11 +556,14 @@ def create_app(settings: Settings, *, identity: IdentityProvider | None = None,
 
     def refuse_scheduled(record, run_id, reason: str) -> None:
         """A firing the engine refused is still recorded, so the history says why."""
-        store.save(new_run(run_id, record.command, [], "report", scheduled_by(record), [],
-                           at=clock(), timeout_seconds=settings.run_timeout_seconds,
-                           schedule_id=record.id))
-        store.finish(run_id, outcome="usage-error",
-                     note=f"Not run: the schedule was refused. {reason}")
+        at = clock()
+        refused = new_run(run_id, record.command, [], "report", scheduled_by(record), [],
+                          at=at, timeout_seconds=settings.run_timeout_seconds,
+                          status=FINISHED, schedule_id=record.id)
+        refused.started_at = refused.finished_at = at
+        refused.outcome = "usage-error"
+        refused.note = f"Not run: the schedule was refused. {reason}"
+        store.save(refused)
 
     def scheduled_by(record) -> Requester:
         return Requester(record.created_by, record.creator_name, record.creator_role)

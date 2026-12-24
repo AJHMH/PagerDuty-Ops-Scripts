@@ -40,6 +40,11 @@ def validate_roles(from_role, to_role) -> None:
             raise SystemExit(2)
 
 
+def user_body(user: dict) -> dict:
+    """What PagerDuty requires in every user update, unchanged."""
+    return {"type": "user", **{k: user[k] for k in ("name", "email") if user.get(k)}}
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     validate_roles(args.from_role, args.to_role)
@@ -67,8 +72,8 @@ def main(argv=None) -> int:
             updated += 1
             continue
         try:
-            request(f"users/{user_id}", token, method="PATCH",
-                    data={"user": {"role": args.to_role}})
+            request(f"users/{user_id}", token, method="PUT",
+                    data={"user": {**user_body(user), "role": args.to_role}})
             log.info("Updated %s (%s) -> %r", name, user_id, args.to_role)
             updated += 1
         except PDApiError as e:

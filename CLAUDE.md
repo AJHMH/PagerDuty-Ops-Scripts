@@ -15,6 +15,7 @@ file is the short list of rules.
 | Unit + UI service tests (mocked HTTP, no token) | `python -m pytest` |
 | UI service tests on SQL Server | `PD_UI_TEST_DATABASE_URL=mssql+pyodbc://… python -m pytest tests/ui` |
 | Front end typecheck + build | `npm --prefix ui ci && npm --prefix ui run build` |
+| Front end tests | `npm --prefix ui test` |
 | Lint | `ruff check .` |
 | Typecheck (Python) | `python -m mypy` |
 | Integration tests (opt-in, read-only) | `PD_TEST_TOKEN=... python -m pytest tests/integration` |
@@ -75,6 +76,14 @@ gitleaks history scan. Run the unit suite and ruff before every commit.
 - Writes go plan → rehearse on `SN_REHEARSAL_INSTANCES` → production. Production requires a
   matching receipt (`pagerduty_ops/receipts.py`); never add a bypass flag.
 - No live ServiceNow or PagerDuty calls in unit tests. Mock both with `responses`.
+
+## State machines
+
+`docs/state-machines.md` lists every state, invariant and transition (Runs, Approvals, claims,
+schedules, plans, bulk items). Update it with any change to a status, a claim or a retry.
+
+- A removal never runs after the addition it depends on failed.
+- `--dry-run` reads live state and shows it: the UI's fresh dry run check depends on it.
 
 ## Exit codes (contract for cron/CI)
 

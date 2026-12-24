@@ -76,7 +76,7 @@ def test_dry_run_previews_every_change_and_writes_nothing(capsys):
     err = capsys.readouterr().err
     assert "schedule 'Primary'" in err
     assert "policy 'Ops EP'" in err
-    assert "DELETE /teams/PT1/members/PU1" in err
+    assert "DELETE /teams/PT1/users/PU1" in err
 
 
 @responses.activate
@@ -84,12 +84,12 @@ def test_apply_removes_from_schedules_policies_then_the_team():
     mock_account()
     responses.put(f"{B}/schedules/PS1", json={"schedule": {}})
     responses.put(f"{B}/escalation_policies/PE1", json={"escalation_policy": {}})
-    responses.delete(f"{B}/teams/PT1/members/PU1", status=204)
+    responses.delete(f"{B}/teams/PT1/users/PU1", status=204)
     assert rtm.main([*ALL, "-y"]) == 0
     sent = writes()
     assert [(r.method, r.url.replace(B, "")) for r in sent] == [
         ("PUT", "/schedules/PS1"), ("PUT", "/escalation_policies/PE1"),
-        ("DELETE", "/teams/PT1/members/PU1")]
+        ("DELETE", "/teams/PT1/users/PU1")]
     schedule = json.loads(sent[0].body)["schedule"]
     assert {k: schedule[k] for k in ("type", "name", "time_zone", "description", "teams")} == {
         "type": "schedule", "name": "Primary", "time_zone": "America/Chicago",
@@ -110,10 +110,10 @@ def test_apply_removes_from_schedules_policies_then_the_team():
 @responses.activate
 def test_team_only_removal_does_not_touch_schedules_or_policies():
     mock_account()
-    responses.delete(f"{B}/teams/PT1/members/PU1", status=204)
+    responses.delete(f"{B}/teams/PT1/users/PU1", status=204)
     assert rtm.main(["--team-id", "PT1", "--user-ids", "PU1", "-y"]) == 0
     assert [(r.method, r.url.replace(B, "")) for r in writes()] == [
-        ("DELETE", "/teams/PT1/members/PU1")]
+        ("DELETE", "/teams/PT1/users/PU1")]
     assert not any("/schedules" in c.request.url for c in responses.calls)
 
 
@@ -175,23 +175,23 @@ def test_failed_schedule_update_keeps_the_user_on_the_team_and_exits_1():
     responses.put(f"{B}/schedules/PS1", status=400, json={"error": {"message": "Bad layer"}})
     responses.put(f"{B}/escalation_policies/PE1", json={"escalation_policy": {}})
     assert rtm.main([*ALL, "-y"]) == 1
-    assert ("DELETE", "/teams/PT1/members/PU1") not in [
+    assert ("DELETE", "/teams/PT1/users/PU1") not in [
         (r.method, r.url.replace(B, "")) for r in writes()]
 
 
 @responses.activate
 def test_failed_team_removal_of_one_user_does_not_stop_the_others():
     mock_account()
-    responses.delete(f"{B}/teams/PT1/members/PU1", status=500, json={"error": {"message": "x"}})
-    responses.delete(f"{B}/teams/PT1/members/PU2", status=204)
+    responses.delete(f"{B}/teams/PT1/users/PU1", status=500, json={"error": {"message": "x"}})
+    responses.delete(f"{B}/teams/PT1/users/PU2", status=204)
     assert rtm.main(["--team-id", "PT1", "--user-ids", "PU1,PU2", "-y"]) == 1
-    assert ("DELETE", f"{B}/teams/PT1/members/PU2") in [(r.method, r.url) for r in writes()]
+    assert ("DELETE", f"{B}/teams/PT1/users/PU2") in [(r.method, r.url) for r in writes()]
 
 
 @responses.activate
 def test_auth_error_aborts_the_run():
     mock_account()
-    responses.delete(f"{B}/teams/PT1/members/PU1", status=403, json={"error": {"message": "no"}})
+    responses.delete(f"{B}/teams/PT1/users/PU1", status=403, json={"error": {"message": "no"}})
     with pytest.raises(PDApiError) as exc:
         rtm.main(["--team-id", "PT1", "--user-ids", "PU1,PU2", "-y"])
     assert exc.value.is_auth_error

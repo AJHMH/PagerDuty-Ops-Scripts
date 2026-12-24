@@ -132,6 +132,19 @@ def _plan_file(tmp_path, items):
     return str(p)
 
 
+def _live(members=(), policies=(), users=()):
+    """Mock what `apply` reads first: {team: {user: role}}, {policy: [teams]}, {user: role}."""
+    for team, roles in dict(members).items():
+        responses.get(f"{PD_API_BASE}/teams/{team}/members", json={"more": False, "members": [
+            {"user": {"id": u}, "role": r} for u, r in roles.items()]})
+    for policy, teams in dict(policies).items():
+        responses.get(f"{PD_API_BASE}/escalation_policies/{policy}", json={
+            "escalation_policy": {"id": policy, "teams": [{"id": t} for t in teams]}})
+    for user, role in dict(users).items():
+        responses.get(f"{PD_API_BASE}/users/{user}", json={
+            "user": {"id": user, "name": user, "email": f"{user}@x.example", "role": role}})
+
+
 @responses.activate
 def test_apply_executes_ops_and_counts_failures(tmp_path, monkeypatch):
     monkeypatch.setenv("PD_API_TOKEN", "t")
@@ -144,6 +157,7 @@ def test_apply_executes_ops_and_counts_failures(tmp_path, monkeypatch):
          "to_team": "PB"},
         {"op": "set_account_role", "user_id": "PU3", "role": "observer"},
     ])
+    _live({"PA": {"PU2": "responder"}, "PB": {}}, {"PEA": ["PA"]}, {"PU3": "user"})
     responses.put(f"{PD_API_BASE}/teams/PB/users/PU2", json={})
     responses.put(f"{PD_API_BASE}/teams/PB/escalation_policies/PEA", json={})
     responses.delete(f"{PD_API_BASE}/teams/PA/escalation_policies/PEA", status=404,
@@ -159,7 +173,14 @@ def test_apply_executes_ops_and_counts_failures(tmp_path, monkeypatch):
                      and c.request.url.endswith("/schedules/PSA"))
     assert json.loads(sched_put.request.body)["schedule"]["teams"] == [
         {"id": "PB", "type": "team_reference"}]
+    user_put = next(c for c in responses.calls if c.request.method == "PUT"
+                    and c.request.url.endswith("/users/PU3"))
+    assert json.loads(user_put.request.body)["user"] == {  # name and email are required
+        "type": "user", "name": "PU3", "email": "PU3@x.example", "role": "observer"}
     methods = [(c.request.method, c.request.url.split(PD_API_BASE)[1]) for c in responses.calls]
+    first_write = next(i for i, (method, _url) in enumerate(methods) if method != "GET")
+    assert first_write == 5                                  # every item judged before a write
+    methods = methods[first_write:]
     assert methods[0] == ("PUT", "/teams/PB/users/PU2")      # adds before removals
     assert methods[-1] == ("DELETE", "/teams/PA/users/PU2")
 
@@ -169,8 +190,9 @@ def test_apply_dry_run_and_invalid_plan(tmp_path, monkeypatch):
     monkeypatch.setenv("PD_API_TOKEN", "t")
     path = _plan_file(tmp_path, [{"op": "add_member", "team_id": "PB", "user_id": "PU2",
                                   "role": "responder"}])
+    _live({"PB": {}})
     assert reorg.main(["apply", path, "--dry-run"]) == 0
-    assert len(responses.calls) == 0
+    assert [c.request.method for c in responses.calls] == ["GET"]
     bad = _plan_file(tmp_path, [{"op": "add_member", "team_id": "PB", "user_id": "PU2",
                                  "role": "boss"}])
     assert reorg.main(["apply", bad, "-y"]) == 2
@@ -216,6 +238,7 @@ def test_failed_add_skips_the_matching_removal(tmp_path, monkeypatch):
         {"op": "add_member", "team_id": "PB", "user_id": "PU2", "role": "responder"},
         {"op": "remove_member", "team_id": "PA", "user_id": "PU1"},
     ])
+    _live({"PA": {"PU1": "responder", "PU2": "responder"}, "PB": {}})
     responses.put(f"{PD_API_BASE}/teams/PB/users/PU2", status=400,
                   json={"error": {"message": "nope"}})
     responses.delete(f"{PD_API_BASE}/teams/PA/users/PU1", status=204)

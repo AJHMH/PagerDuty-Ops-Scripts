@@ -80,6 +80,20 @@ def is_user_target(target: dict) -> bool:
     return target.get("type") in ("user_reference", "user")
 
 
+def _layer_user_id(entry: dict) -> str | None:
+    """Schedule layer users are ``{"user": {...}}``; tolerate a bare reference too."""
+    return (entry.get("user") or entry).get("id")
+
+
+def remove_from_team(token, team_id, user_id) -> None:
+    """Someone who has already left counts as removed."""
+    try:
+        request(f"teams/{team_id}/users/{user_id}", token, method="DELETE")
+    except PDApiError as e:
+        if e.status_code != 404:
+            raise
+
+
 def get_schedule(token, schedule_id) -> dict:
     return request(f"schedules/{schedule_id}", token).get("schedule", {})
 
@@ -89,18 +103,19 @@ def get_policy(token, policy_id) -> dict:
 
 
 def remove_user_from_schedule(token, schedule_id, user_id, user_name, dry_run=False) -> bool:
+    """True once the user is on none of the schedule's layers; False if the update failed."""
     schedule = get_schedule(token, schedule_id)
     schedule_name = schedule.get("summary", "Unknown Schedule")
     modified = False
     for idx, layer in enumerate(schedule.get("schedule_layers") or []):
         users = layer.get("users")
-        if users and any(u.get("id") == user_id for u in users):
-            layer["users"] = [u for u in users if u.get("id") != user_id]
+        if users and any(_layer_user_id(u) == user_id for u in users):
+            layer["users"] = [u for u in users if _layer_user_id(u) != user_id]
             modified = True
             log.info("Removing %s from layer %d in schedule %r", user_name, idx + 1, schedule_name)
     if not modified:
         log.info("%s not found in any layer of schedule %r", user_name, schedule_name)
-        return False
+        return True
     if dry_run:
         print(f"[dry-run] would update schedule {schedule_name!r} to remove {user_name}",
               file=sys.stderr)
@@ -118,6 +133,7 @@ def remove_user_from_schedule(token, schedule_id, user_id, user_name, dry_run=Fa
 
 def remove_user_from_policy(token, policy_id, user_id, user_name, *, policy=None,
                             dry_run=False) -> bool:
+    """True once the user is in none of the policy's rules; False if the update failed."""
     policy = policy or get_policy(token, policy_id)
     policy_name = policy.get("summary", "Unknown Policy")
     modified = False
@@ -132,7 +148,7 @@ def remove_user_from_policy(token, policy_id, user_id, user_name, *, policy=None
             log.info("Removing %s from rule %d in policy %r", user_name, idx + 1, policy_name)
     if not modified:
         log.info("%s not found in any rule of policy %r", user_name, policy_name)
-        return False
+        return True
     if dry_run:
         print(f"[dry-run] would update policy {policy_name!r} to remove {user_name}",
               file=sys.stderr)
@@ -191,11 +207,6 @@ def _parse_user_ids(raw: str) -> list[str]:
         if uid and uid not in ids:
             ids.append(uid)
     return ids
-
-
-def _layer_user_id(entry: dict) -> str | None:
-    """Schedule layer users are ``{"user": {...}}``; tolerate a bare reference too."""
-    return (entry.get("user") or entry).get("id")
 
 
 def _plan_schedules(token, team_id, user_ids, errors) -> list[dict]:
@@ -307,7 +318,7 @@ def remove_listed_users(args, token, team_id) -> int:
               f"{', '.join(names[u] for u in p['users'])}", file=sys.stderr)
     for uid in leaving:
         print(f"{'[dry-run] would' if args.dry_run else 'Will'} DELETE "
-              f"/teams/{team_id}/members/{uid} for {names[uid]}", file=sys.stderr)
+              f"/teams/{team_id}/users/{uid} for {names[uid]}", file=sys.stderr)
     if args.dry_run:
         return finish_bulk(changes, 0, dry_run=True, label="changes")
     if not confirm(f"Apply {changes} change(s) to team {team_id}?", assume_yes=args.yes):
@@ -348,7 +359,7 @@ def remove_listed_users(args, token, team_id) -> int:
             failed += 1
             continue
         try:
-            request(f"teams/{team_id}/members/{uid}", token, method="DELETE")
+            remove_from_team(token, team_id, uid)
             log.info("Removed %s from team %s.", names[uid], team_id)
             ok += 1
         except PDApiError as e:
@@ -410,26 +421,33 @@ def main(argv=None) -> int:
         else:  # dry-run on non-TTY: preview everyone
             print(f"[dry-run] previewing removal of {name}", file=sys.stderr)
 
+        removed = True
         for schedule in user_schedules.get(uid, []):
             if not sys.stdin.isatty() or input(
                 f"Remove {name} from schedule '{schedule['name']}'? (y/N): "
             ).strip().lower() == "y":
-                remove_user_from_schedule(token, schedule["id"], uid, name, dry_run=dry_run)
+                removed &= remove_user_from_schedule(token, schedule["id"], uid, name,
+                                                     dry_run=dry_run)
 
         for policy in user_policies.get(uid, []):
             if not sys.stdin.isatty() or input(
                 f"Remove {name} from escalation policy '{policy['name']}'? (y/N): "
             ).strip().lower() == "y":
-                remove_user_from_policy(token, policy["id"], uid, name,
-                                        policy=policy_details.get(policy["id"]),
-                                        dry_run=dry_run)
+                removed &= remove_user_from_policy(token, policy["id"], uid, name,
+                                                   policy=policy_details.get(policy["id"]),
+                                                   dry_run=dry_run)
 
         if dry_run:
-            print(f"[dry-run] would DELETE /teams/{team_id}/members/{uid} for {name}",
+            print(f"[dry-run] would DELETE /teams/{team_id}/users/{uid} for {name}",
                   file=sys.stderr)
             continue
+        if not removed:
+            log.error("Kept %s on the team: a schedule or policy update failed; re-run to "
+                      "finish.", name)
+            failures += 1
+            continue
         try:
-            request(f"teams/{team_id}/members/{uid}", token, method="DELETE")
+            remove_from_team(token, team_id, uid)
             log.info("Removed %s from team.", name)
         except PDApiError as e:
             if e.is_auth_error:

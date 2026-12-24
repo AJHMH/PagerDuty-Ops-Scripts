@@ -95,6 +95,7 @@ export interface Run {
   reviewed_by: string | null;
   reviewed_at: string | null;
   applied_run_id: string | null;
+  applied_run_status: Status | null;  // how far that apply is
   applied_from: string | null;
   input_hash: string;
   output_hash: string;

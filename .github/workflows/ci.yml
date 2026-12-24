@@ -105,7 +105,7 @@ jobs:
         run: python -m pytest tests/ui -v
 
   frontend:
-    # The UI's React/TypeScript front end (ui/): typecheck, build, and audit.
+    # The UI's React/TypeScript front end (ui/): tests, typecheck, build, and audit.
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -118,6 +118,7 @@ jobs:
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - run: npm ci
+      - run: npm test
       - run: npm run build
       - run: npm audit --audit-level=high
 

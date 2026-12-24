@@ -6,6 +6,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: [SemVer](
 ## [Unreleased]
 
 ### Added
+- `docs/state-machines.md`: every implicit state machine in the toolkit and the UI, with its
+  states, invariants, transitions and known limits.
 - A mypy typecheck of `pagerduty_ops` and `pagerduty_ops_ui` in CI (`python -m mypy`), with
   the 82 errors it found fixed. No intended behavior change (#113).
 - Claude Code guardrail hooks (`.claude/`): a live write with `-y/--yes` and no `--dry-run` is
@@ -13,12 +15,32 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: [SemVer](
   (#111).
 
 ### Changed
+- `pd-reorg apply` compares every item with live PagerDuty before writing. What is done is
+  skipped; an item the plan no longer describes is refused (exit 1). Its `--dry-run` does the
+  same, so it now needs a working token (#119).
+- `pd-schedule-overrides` and `pd-apply-tags` reject a file that asks for one thing and its
+  opposite (exit 2) (#121).
 - Package metadata declares the license as an SPDX expression (`license = "MIT"`, with
   `license-files`), replacing the `license = { file = ... }` table that setuptools deprecated
   (it stops building such projects after 2027-02-18). Building from source now needs
   setuptools 77 or later; pip fetches it automatically.
 
 ### Fixed
+- UI: a database or file error around the end of an apply no longer records the wrong outcome,
+  says it can be applied again, or leaves the Run running. The result is stored again until the
+  database takes it (#117).
+- UI: a dry run can't be left claimed by an apply that doesn't exist, and a second request for
+  an Approval can't undo a decision (#120).
+- UI: the Run page keeps following a Run after a failed read, and ignores a late answer for
+  another Run (#123).
+- A failed addition no longer leads to the removal that depends on it, in `pd-reorg`,
+  `pd-remove-team-members` (interactive) and the `--prune` of `pd-business-services`,
+  `pd-templates` and `pd-custom-fields` (#118).
+- Re-runs, repeated CSV rows and other UTC offsets no longer create duplicates;
+  `pd-cmdb-enrichment tables-apply --enable` enables a table an earlier run left disabled; and
+  deleting something already gone isn't a failure (#121).
+- `pd-remove-team-members`, `pd-update-team-roles` and `pd-patch-role` use PagerDuty's published
+  endpoints (#122).
 - The UI service's tests failed on and off (mostly on Windows CI) with SQLite's
   "database is locked": a Run could end `failed` with no exit code. The Run store now opens
   SQLite in WAL mode with a 30-second lock wait. SQL Server, used in production, is unchanged

@@ -86,7 +86,8 @@ def build_parser():
                     'query_filter, field_mappings}]}')
     ta.add_argument("--integration-id", required=True)
     ta.add_argument("--enable", action="store_true",
-                    help="Enable sync for tables that were created or changed.")
+                    help="Enable sync for tables that are created or changed, and for listed "
+                         "tables that are disabled.")
 
     tt = sub.add_parser("table-test", help="Test a CMDB table query.")
     _common(tt)
@@ -217,9 +218,12 @@ def tables_apply_main(args) -> int:
             todo.append(("create", None, t))
         elif _table_differs(t, cur):
             todo.append(("update", cur.get("id"), t))
-    log.info("%d tables to create, %d to update, %d unchanged.",
-             sum(1 for a, *_ in todo if a == "create"),
-             sum(1 for a, *_ in todo if a == "update"), len(desired) - len(todo))
+        elif args.enable and cur.get("status") == "disabled":
+            # E.g. an earlier run saved the table and then failed to enable it.
+            todo.append(("enable", cur.get("id"), t))
+    log.info("%d tables to create, %d to update, %d to enable, %d unchanged.",
+             *(sum(1 for a, *_ in todo if a == kind) for kind in ("create", "update", "enable")),
+             len(desired) - len(todo))
     if not todo or not confirm(f"Apply {len(todo)} CMDB table changes?", assume_yes=args.yes,
                                dry_run=args.dry_run):
         return EXIT_OK
@@ -227,7 +231,9 @@ def tables_apply_main(args) -> int:
     for action, table_id, t in todo:
         if args.dry_run:
             print(f"[dry-run] {action} CMDB table {t['display_name']!r} "
-                  f"({t['ci_table_name']}){' + enable' if args.enable else ''}", file=sys.stderr)
+                  f"({t['ci_table_name']})"
+                  f"{' + enable' if args.enable and action != 'enable' else ''}",
+                  file=sys.stderr)
             ok += 1
             continue
         try:
@@ -235,7 +241,7 @@ def tables_apply_main(args) -> int:
                 res = request(f"{SN_BASE}/{args.integration_id}/tables", token, method="POST",
                               data={"cmdb_table": _table_body(t)})
                 table_id = (res.get("cmdb_table") or res).get("id")
-            else:
+            elif action == "update":
                 request(f"{SN_BASE}/{args.integration_id}/tables/{table_id}", token,
                         method="PUT", data={"cmdb_table": _table_body(t)})
             if args.enable and table_id:

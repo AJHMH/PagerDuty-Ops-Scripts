@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import sys
+from collections.abc import Callable, Hashable
 from datetime import datetime
 
 from .api import PDApiError, fetch_all, request
@@ -127,6 +128,20 @@ def load_csv_rows(path: str, required_columns: set[str], *, require_values=()) -
                 print(f"Error: {path}: {p}", file=sys.stderr)
             raise SystemExit(2)
         return rows
+
+
+def drop_repeats(rows: list[dict], key: Callable[[dict], Hashable]) -> list[dict]:
+    """Rows without the ones asking for the same thing as an earlier row, each logged: a write
+    is made once however often a CSV lists it. Rows need `_line`."""
+    first: dict[Hashable, int] = {}
+    kept = []
+    for row in rows:
+        earlier = first.setdefault(key(row), row["_line"])
+        if earlier == row["_line"]:
+            kept.append(row)
+        else:
+            log.info("line %d repeats line %d; skipping it.", row["_line"], earlier)
+    return kept
 
 
 def parse_iso8601(value: str, *, field: str, line: int) -> datetime:

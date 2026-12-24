@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { applyRun, askForApproval, cancelRun, decideApproval, fileUrl, freshDryRun,
   getRun, reviewRun, type Me, type Outcome, type Review, type Run } from "./api";
+import { afterStep, nextPoll } from "./runState";
 
-const POLL_MS = 1000;
-const APPROVAL_POLL_MS = 10000;
+// A step was taken on the Run `takenOn`, and returned `result`.
+type OnStep = (result: Run, takenOn: string) => void;
 
 const SIGN = { add: "+", change: "~", delete: "−" } as const;
 
@@ -61,7 +62,7 @@ const runLink = (id: string) => `#/runs/${encodeURIComponent(id)}`;
 
 // Runs one step (cancel, review, apply, fresh dry run), then shows the Run it returns:
 // this one updated in place, or a new one by navigating to it.
-function useStep(run: Run, onChange: (run: Run) => void) {
+function useStep(run: Run, onChange: OnStep) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   async function act(step: () => Promise<Run>) {
@@ -69,8 +70,7 @@ function useStep(run: Run, onChange: (run: Run) => void) {
     setError("");
     try {
       const result = await step();
-      if (result.id === run.id) onChange(result);
-      else window.location.hash = runLink(result.id);
+      onChange(result, run.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -82,7 +82,7 @@ function useStep(run: Run, onChange: (run: Run) => void) {
 
 // Cancel (the requester, or any Approver) while a Run waits or executes; then, for a
 // Stopped apply, a fresh dry run with the same inputs shows what remains (ADR 0012).
-function RunControls({ run, me, onChange }: { run: Run; me: Me; onChange: (run: Run) => void }) {
+function RunControls({ run, me, onChange }: { run: Run; me: Me; onChange: OnStep }) {
   const { busy, error, act } = useStep(run, onChange);
   const mine = run.requested_by === me.email;
 
@@ -133,7 +133,7 @@ const APPROVAL_LABELS = {
 // An Irreversible operation's Approval (#77): what the engine found irreversible, and the
 // Approver's decision. Approvers other than the requester decide here, with a comment, after
 // reading the diff, inputs, requester and any cap override shown on this page.
-function ApprovalPanel({ run, me, onChange }: { run: Run; me: Me; onChange: (run: Run) => void }) {
+function ApprovalPanel({ run, me, onChange }: { run: Run; me: Me; onChange: OnStep }) {
   const { busy, error, act } = useStep(run, onChange);
   const [comment, setComment] = useState("");
   const approval = run.approval;
@@ -202,7 +202,7 @@ function ApprovalPanel({ run, me, onChange }: { run: Run; me: Me; onChange: (run
 
 // Review, then Apply (#73): only for the admin who ran a dry run that succeeded. The service
 // enforces every gate; this only decides which step to offer.
-function ApplySteps({ run, me, onChange }: { run: Run; me: Me; onChange: (run: Run) => void }) {
+function ApplySteps({ run, me, onChange }: { run: Run; me: Me; onChange: OnStep }) {
   const { busy, error, act } = useStep(run, onChange);
   const [understood, setUnderstood] = useState(false);
   const mine = run.requested_by === me.email && me.role !== "viewer";
@@ -281,7 +281,10 @@ function LiveLog({ text, live }: { text: string; live: boolean }) {
 
 export function RunPage({ id, me }: { id: string; me: Me }) {
   const [run, setRun] = useState<Run | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState("");  // the Run couldn't be opened at all
+  const [failures, setFailures] = useState(0);  // reads that failed since the last good one
+  const shownId = useRef(id);
+  shownId.current = id;
 
   // Each effect applies only its own responses: after moving to another Run, a late
   // response for the previous one is ignored rather than shown under the new Run's URL.
@@ -289,37 +292,41 @@ export function RunPage({ id, me }: { id: string; me: Me }) {
     let current = true;
     setRun(null);
     setError("");
+    setFailures(0);
     getRun(id)
       .then((r) => { if (current) setRun(r); })
       .catch((e: Error) => { if (current) setError(e.message); });
     return () => { current = false; };
   }, [id]);
 
-  // Runs execute in the background: re-read this one until it has finished. A finished dry
-  // run is re-read too, more slowly, while its Approval can still change (an Approver's
-  // decision, or expiry), so a page left open shows it without a reload (#77).
-  const shown = run !== null && run.id === id;
-  const unfinished = shown && run.status !== "finished";
-  const approvalOpen = shown && run.kind === "dry-run"
-    && (run.approval?.status === "awaiting-approval" || run.approval?.status === "approved");
-  // A finished Scheduled run's Drift is decided on the scheduler's next tick (#80).
-  const driftPending = shown && run.schedule_id !== null && run.status === "finished"
-    && run.drift === null;
+  // Runs execute in the background: re-read this one while it can still change. A read that
+  // fails keeps the last known Run on the page and is tried again.
+  const wait = run !== null && run.id === id ? nextPoll(run, failures) : null;
   useEffect(() => {
-    if (!unfinished && !approvalOpen && !driftPending) return;
+    if (wait === null) return;
     let current = true;
     const timer = window.setTimeout(() => {
       getRun(id)
-        .then((r) => { if (current) setRun(r); })
-        .catch((e: Error) => { if (current) setError(e.message); });
-    }, unfinished ? POLL_MS : APPROVAL_POLL_MS);
+        .then((r) => { if (current) { setRun(r); setFailures(0); } })
+        .catch(() => { if (current) setFailures((n) => n + 1); });
+    }, wait);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [id, unfinished, approvalOpen, driftPending, run]);
+  }, [id, wait, failures, run]);
+
+  function afterStepOn(result: Run, takenOn: string) {
+    const next = afterStep(result.id, takenOn, shownId.current);
+    if (next === "show") setRun(result);
+    else if (next === "open") window.location.hash = runLink(result.id);
+  }
 
   if (error) return <p className="error" role="alert">{error}</p>;
   if (!run) return <p>Loading…</p>;
   return (
     <article>
+      {failures > 0 && (
+        <p className="notice" role="status">Can't reach the service, so this may be out of
+          date. Trying again…</p>
+      )}
       <h1>{run.command} {run.argv.join(" ")}</h1>
       <p className={`outcome ${run.outcome ?? run.status}`} role="status">
         {statusLabel(run)}{run.exit_code != null && ` (exit ${run.exit_code})`}
@@ -345,9 +352,9 @@ export function RunPage({ id, me }: { id: string; me: Me }) {
       {run.review && <ReviewPanel review={run.review} />}
       {/* Keyed by run: each dry run needs its own acknowledgement, even when Apply moves
           to a fresh dry run and React would otherwise reuse this component's state. */}
-      <ApprovalPanel key={`approval-${run.id}`} run={run} me={me} onChange={setRun} />
-      <ApplySteps key={run.id} run={run} me={me} onChange={setRun} />
-      <RunControls key={`controls-${run.id}`} run={run} me={me} onChange={setRun} />
+      <ApprovalPanel key={`approval-${run.id}`} run={run} me={me} onChange={afterStepOn} />
+      <ApplySteps key={run.id} run={run} me={me} onChange={afterStepOn} />
+      <RunControls key={`controls-${run.id}`} run={run} me={me} onChange={afterStepOn} />
       <dl>
         <dt>Requested by</dt><dd>{run.requester_name} ({run.requested_by}, {run.requester_role})</dd>
         {run.schedule_id && (

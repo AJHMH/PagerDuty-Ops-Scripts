@@ -11,10 +11,10 @@ re-running a CSV after a partial failure does not create duplicates.
 from __future__ import annotations
 
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 
 from ..api import PDApiError, paginate, request
-from ..bulkops import load_csv_rows, parse_iso8601
+from ..bulkops import drop_repeats, load_csv_rows, parse_iso8601
 from ..cli import confirm, finish_bulk, init, standard_parser
 from ..config import get_from_email
 from ..log import get_logger
@@ -38,9 +38,10 @@ def build_parser():
 
 
 def _norm(dt_str: str) -> str:
-    """Normalized comparison key for ISO timestamps (Z == +00:00)."""
+    """Comparison key for ISO timestamps: the instant, whatever UTC offset it is written in."""
     try:
-        return datetime.fromisoformat(dt_str.replace("Z", "+00:00")).isoformat()
+        parsed = datetime.fromisoformat(dt_str.replace("Z", "+00:00"))
+        return (parsed.astimezone(timezone.utc) if parsed.tzinfo else parsed).isoformat()
     except (ValueError, AttributeError):
         return dt_str or ""
 
@@ -58,7 +59,11 @@ def load_and_validate(path) -> list[dict]:
             print(f"Error: line {row['_line']}: end_time must be after start_time.",
                   file=sys.stderr)
             raise SystemExit(2)
-    return rows
+    return drop_repeats(rows, window_key)
+
+
+def window_key(row: dict) -> tuple:
+    return row["service_id"], _norm(row["start_time"]), _norm(row["end_time"])
 
 
 def existing_window_keys(token, service_ids) -> set[tuple]:
@@ -89,8 +94,7 @@ def main(argv=None) -> int:
     existing = existing_window_keys(token, {r["service_id"] for r in rows})
     todo, skipped = [], 0
     for row in rows:
-        key = (row["service_id"], _norm(row["start_time"]), _norm(row["end_time"]))
-        if key in existing:
+        if window_key(row) in existing:
             log.info("line %d: identical window already exists for %s; skipping.",
                      row["_line"], row["service_id"])
             skipped += 1

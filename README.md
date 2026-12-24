@@ -37,7 +37,8 @@ tests/
 docs/           architecture, usage, secrets management, runbook
 ```
 
-See [docs/architecture.md](docs/architecture.md) for details.
+See [docs/architecture.md](docs/architecture.md) for details, and
+[docs/state-machines.md](docs/state-machines.md) for every state and transition.
 
 ## Commands
 

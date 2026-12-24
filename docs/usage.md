@@ -180,7 +180,7 @@ pd-remove-team-members --team-id PXXXXXX --user-ids PU1,PU2 \
 pd-remove-team-members --team-id PXXXXXX --user-ids PU1,PU2 \
     --from-schedules --from-escalation-policies -y
 ```
-Interactive mode walks each member through removal from schedule layers and escalation-policy targets **before** team removal. Fully paginated (no 25-member truncation).
+Interactive mode walks each member through removal from schedule layers and escalation-policy targets **before** team removal, and keeps them on the team if one of those updates fails. Fully paginated (no 25-member truncation).
 
 With `--user-ids`, nothing is prompted.
 - **Validated first:** the command exits 2 before any write if a user doesn't exist, or if a removal would leave a schedule layer or an escalation rule empty. In that case, add someone else to the layer or rule first.
@@ -201,21 +201,21 @@ pd-service-urgency --dry-run && pd-service-urgency -y
 pd-bulk-maintenance-window windows.csv --from-email you@org.com --dry-run
 pd-bulk-maintenance-window windows.csv --from-email you@org.com -y
 ```
-CSV: `service_id, start_time, end_time, description` (ISO 8601 **with timezone**; validated before any write). Rows whose identical window already exists are skipped, so re-runs are safe.
+CSV: `service_id, start_time, end_time, description` (ISO 8601 **with timezone**; validated before any write). Rows whose identical window already exists are skipped, so re-runs are safe. Times are compared as instants, whatever UTC offset they are written in, and a row listed twice is created once.
 
 ### pd-apply-tags
 ```bash
 pd-apply-tags tags.csv --dry-run
 pd-apply-tags tags.csv -y
 ```
-CSV: `entity_type (users|teams|services|escalation_policies), entity_id, tag_label, action (add|remove)`. Grouped into one atomic `change_tags` call per entity.
+CSV: `entity_type (users|teams|services|escalation_policies), entity_id, tag_label, action (add|remove)`. Grouped into one atomic `change_tags` call per entity. A file that both adds and removes a tag on the same entity is rejected.
 
 ### pd-bulk-extensions (idempotent)
 ```bash
 pd-bulk-extensions --schema "Generic Webhook" --name "Datadog hook" \
     --endpoint-url https://example.com/hook --service-filter prod --dry-run
 ```
-`--endpoint-url` must be `https://`. Services already carrying an identical extension are skipped.
+`--endpoint-url` must be `https://`. Services already carrying an identical extension, or listed twice, are skipped.
 
 ### pd-alert-grouping
 ```bash
@@ -253,7 +253,7 @@ pd-schedule-overrides v3_coverage.csv --v3 -y          # shift-based (v3) schedu
 ```
 CSV: `action (create|delete), schedule_id, user_id | user_email, start, end` (ISO 8601 **with timezone**).
 - **Emails** are matched exactly, ignoring case. A row whose email matches zero or several users fails validation, and nothing is written.
-- **Re-runs are safe:** identical existing overrides are skipped on create, and missing ones on delete.
+- **Re-runs are safe:** identical existing overrides are skipped on create, and missing ones on delete. A row listed twice counts once, and a file that both creates and deletes the same override is rejected.
 - **v3 (`--v3`)** also needs `overridden_user_id | overridden_user_email`, the person being replaced, plus exactly one of `rotation_id` or `custom_shift_id`.
 
 ```csv
@@ -292,7 +292,7 @@ pd-cmdb-enrichment schemas-apply schemas.json --dry-run --early-access
 pd-cmdb-enrichment records-upload hosts.csv --schema-id SCHEMA_ID -y --early-access
 pd-cmdb-enrichment associations assoc.csv --enrichment-id ENRICH_ID --dry-run --early-access
 ```
-- `cmdb_tables.json`: `{"cmdb_tables": [{"display_name", "ci_table_name", "query_filter", "field_mappings": [{"servicenow_field", "event_field"}]}]}` (2–20 mappings). Tables are matched by `display_name`.
+- `cmdb_tables.json`: `{"cmdb_tables": [{"display_name", "ci_table_name", "query_filter", "field_mappings": [{"servicenow_field", "event_field"}]}]}` (2–20 mappings). Tables are matched by `display_name`. `--enable` also enables listed tables that are disabled, for example after an earlier run saved a table but couldn't enable it.
 - `schemas.json`: `{"schemas": [{"name", "fields": [{"name", "type": "query"|"enriched"}]}]}` (2–25 fields, at least one `query`). Schemas are matched by `name`, and only missing ones are created. Fields can't change after creation, so a field difference on an existing schema is reported and exits 1.
 - `records-upload`: CSV of at most 10 MB. It must contain every `query` column, and rows with matching query values update existing records. Processing is asynchronous.
 - `assoc.csv`: `action (add|remove), type (service|event_orchestration), id`.
