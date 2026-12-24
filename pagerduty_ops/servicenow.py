@@ -46,6 +46,13 @@ DEFAULT_FIELD_MAP = {
 }
 
 
+# The only things this toolkit may write. Group membership (sys_user_grmember) is deliberately
+# absent, and a field map can only name added columns (the PagerDuty app's x_pd_integration_*,
+# or a customer's u_*), so it can never point a write at ServiceNow's own, such as `active`.
+WRITABLE_TABLES = frozenset({"sys_user", "sys_user_group"})
+WRITABLE_COLUMN_RE = re.compile(r"^(x_pd_integration|u)_[a-z0-9_]+$")
+
+
 class SNApiError(PDApiError):
     """A ServiceNow API call failed."""
 
@@ -123,8 +130,9 @@ def load_field_map(path: str | None = None) -> dict:
         raise ConfigError(f"Unknown field-map keys {sorted(unknown)}; "
                           f"valid: {sorted(DEFAULT_FIELD_MAP)}")
     for key, value in overrides.items():
-        if not isinstance(value, str) or not re.match(r"^[a-z0-9_]+$", value):
-            raise ConfigError(f"Field map {key}: {value!r} is not a valid column name.")
+        if not isinstance(value, str) or not WRITABLE_COLUMN_RE.match(value):
+            raise ConfigError(
+                f"Field map {key}: {value!r} is not an x_pd_integration_* or u_* column.")
     fields.update(overrides)
     return fields
 
@@ -299,6 +307,11 @@ class ServiceNowClient:
     def patch_record(self, table: str, sys_id: str, values: dict) -> dict:
         if not re.match(r"^[0-9a-f]{32}$", sys_id or ""):
             raise SNApiError(f"refusing to PATCH {table}: invalid sys_id {sys_id!r}")
+        if table not in WRITABLE_TABLES:
+            raise SNApiError(f"refusing to PATCH {table}: only {sorted(WRITABLE_TABLES)}")
+        if foreign := sorted(c for c in values if not WRITABLE_COLUMN_RE.match(c)):
+            raise SNApiError(
+                f"refusing to PATCH {table}: not x_pd_integration_* or u_* columns: {foreign}")
         return self._request("PATCH", f"api/now/table/{table}/{sys_id}",
                              params={"sysparm_fields": ",".join(["sys_id", *values])},
                              json_body=values).get("result", {})

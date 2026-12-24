@@ -110,13 +110,23 @@ select = [
     "I",            # import sorting
     "UP",           # pyupgrade
     "S",            # bandit security rules
+    "TID251",       # banned APIs, below
 ]
 ignore = [
     "S101",  # assert — fine in tests
 ]
 
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"requests".msg = "Use pagerduty_ops.api: it has the retries, pagination and redaction."
+"csv.DictReader".msg = "Use bulkops.load_csv_rows: it never drops a row silently."
+
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S105", "S106", "S603"]
+# The HTTP clients themselves, and the one CSV loader.
+"pagerduty_ops/api.py" = ["TID251"]
+"pagerduty_ops/servicenow.py" = ["TID251"]
+"pagerduty_ops_ui/notify.py" = ["TID251"]  # posts to Teams, not PagerDuty
+"pagerduty_ops/bulkops.py" = ["TID251"]
+"tests/*" = ["S105", "S106", "S603", "TID251"]
 "pd_*.py" = ["E402"]
 "update_service_notifications.py" = ["E402"]
 

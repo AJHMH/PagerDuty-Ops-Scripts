@@ -170,7 +170,9 @@ def _err(errors, msg):
 
 
 def load_moves(path, intents: Intents, pd: PDState, errors: list):
-    rows = load_csv_rows(path, {"action", "kind", "id", "from_team", "to_team", "role"})
+    # Which values a row needs depends on its action, so each branch below reports its own.
+    rows = load_csv_rows(path, {"action", "kind", "id", "from_team", "to_team", "role"},
+                         require_values=())
     for r in rows:
         src = f"{path}:{r['_line']}"
         action, kind, oid = r["action"].lower(), r["kind"].lower(), r["id"]

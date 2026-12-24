@@ -6,6 +6,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: [SemVer](
 ## [Unreleased]
 
 ### Added
+- `tests/unit/test_contracts.py`: the repository's rules as checks over every command. Ruff now
+  bans `requests` and `csv.DictReader` outside the modules that wrap them, and any test in which a
+  dry run sends a write fails. `CLAUDE.md` keeps only what a check can't decide.
 - `docs/state-machines.md`: every implicit state machine in the toolkit and the UI, with its
   states, invariants, transitions and known limits.
 - A mypy typecheck of `pagerduty_ops` and `pagerduty_ops_ui` in CI (`python -m mypy`), with
@@ -15,6 +18,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: [SemVer](
   (#111).
 
 ### Changed
+- A `pd-sn-sync` field map can name only `x_pd_integration_*` or `u_*` columns, and the ServiceNow
+  client refuses to write any other column, or any table but `sys_user` and `sys_user_group`.
 - `pd-reorg apply` compares every item with live PagerDuty before writing. What is done is
   skipped; an item the plan no longer describes is refused (exit 1). Its `--dry-run` does the
   same, so it now needs a working token (#119).
@@ -26,6 +31,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · Versioning: [SemVer](
   setuptools 77 or later; pip fetches it automatically.
 
 ### Fixed
+- `pd-schedule-overrides --v3` sends PagerDuty's Early Access header, as other v3 calls did.
 - UI: a database or file error around the end of an apply no longer records the wrong outcome,
   says it can be applied again, or leaves the Run running. The result is stored again until the
   database takes it (#117).

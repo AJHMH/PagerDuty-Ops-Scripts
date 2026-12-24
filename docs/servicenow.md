@@ -19,7 +19,8 @@ records. `pd-sn-sync` checks those IDs against PagerDuty and corrects ServiceNow
 
 Column names can be overridden with a JSON file (`--field-map` or `SN_FIELD_MAP`) containing
 any subset of: `user_pd_id`, `group_service`, `group_escalation`, `group_team`,
-`group_schedule`, `group_webhook`, `group_error`.
+`group_schedule`, `group_webhook`, `group_error`. A name must start with `x_pd_integration_` or
+`u_`; any other column is refused.
 
 ## How the correct IDs are worked out
 
